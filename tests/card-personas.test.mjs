@@ -12,33 +12,19 @@ import { prepareChatRetry } from '../integrations/xiaoxi/tools/chat-retries.mjs'
 import { readChatAvatar, readChatAvatars, saveChatAvatar } from '../integrations/xiaoxi/tools/chat-avatars.mjs';
 import { createCodexBridge } from '../integrations/xiaoxi/tools/codex-bridge.mjs';
 import { prepareChatBranch } from '../integrations/xiaoxi/tools/chat-actions.mjs';
-import { userProfileText } from '../integrations/xiaoxi/tools/user-profile.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'card-personas-'));
   for (const dir of ['work', 'workflow', 'personas']) fs.mkdirSync(path.join(root, dir));
   fs.writeFileSync(path.join(root, 'workflow', '小汐.md'), '林小汐专属身份。', 'utf8');
   fs.writeFileSync(path.join(root, 'personas', '茉茉.md'), '茉茉专属身份，用户为 {{user}}。', 'utf8');
-  fs.writeFileSync(path.join(root, 'workflow', '助手共用规则.md'), '通用制卡规则：\n'+fs.readFileSync(new URL('../integrations/xiaoxi/workflow/助手共用规则.md',import.meta.url),'utf8'), 'utf8');
+  fs.writeFileSync(path.join(root, 'workflow', '助手共用规则.md'), '通用制卡规则：展示完整待确认稿，确认后才可写入。', 'utf8');
   t.after(() => {
     assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep));
     fs.rmSync(root, { recursive: true, force: true });
   });
   return root;
 }
-
-test('小汐只保留人物身份，制卡工作与表达规则统一注入所有人设', t => {
-  const root=fixture(t),prompt=fs.readFileSync(new URL('../integrations/xiaoxi/workflow/小汐.md',import.meta.url),'utf8');
-  assert.match(prompt,/17\s*岁/);assert.match(prompt,/165\s*cm/);assert.match(prompt,/猫娘/);assert.match(prompt,/天文学研究员/);assert.match(prompt,/安静|克制/);
-  assert.doesNotMatch(prompt,/workflow\.json|src\/|artifacts|待确认稿|自动 build|制卡研究员/);
-  fs.writeFileSync(path.join(root,'workflow','小汐.md'),prompt,'utf8');
-  const own=personas.savePersona(root,{name:'星河',prompt:'你是星河，一名画家。'});
-  for(const id of ['xiaoxi','neutral',own.id]){
-    const composed=personas.readPersonaPrompt(root,id).text;
-    assert.match(composed,/完整待确认稿/);assert.match(composed,/workflow\.json/);assert.match(composed,/@open:<stage>/);assert.match(composed,/本次对话的表达要求/);
-    if(id!=='xiaoxi')assert.doesNotMatch(composed,/林小汐|165\s*cm|猫娘|天文学研究员/);
-  }
-});
 
 test('OpenAI 桥兼容无 ID 旧待回复记录，新中性和自定义请求保持身份且不会重复生成', async t => {
   const root = fixture(t), customPersona = personas.savePersona(root, { name: '桥接测试', prompt: '按当前身份讨论。' });
@@ -51,7 +37,7 @@ test('OpenAI 桥兼容无 ID 旧待回复记录，新中性和自定义请求保
     const replies = [];
     const sandbox = vm.createContext({ fs, path, ROOT: root, process: { env: {}, on() {} },
       createConversationStore: () => ({}), readPersonaPrompt: personas.readPersonaPrompt,
-      readUserProfile: () => ({ displayName: '' }), userProfileText, buildBridgeMessages,
+      readUserProfile: () => ({ displayName: '' }), buildBridgeMessages,
       readChatVersionSelection: () => ({}), isChatRetry: () => false, chatContextHistory: value => value,
       AbortController, AbortSignal, setInterval: () => 0, clearInterval() {},
       requestBridgeCompletion: async ({ messages }) => { completions++; assert.ok(messages[0].content.includes(personas.personaById(expectedId, root).name)); return '隔离模型答复。'; },

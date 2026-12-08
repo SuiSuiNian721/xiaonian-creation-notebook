@@ -19,10 +19,9 @@ const sameDirectory = (left, right) => process.platform === 'win32' ? resolve(le
 export class Installations {
   // 清单和适配器仅由本地启动代码注入，不经 HTTP 接受可执行代码。
   // 适配器须响应 signal；install 完成后 verify 必须返回 true 才写入已验证记录。
-  constructor({ store, dataDir, resourceCatalog = {}, installationAdapters = {}, chooseDirectory, sharedStore, sharedDirectory, sharedLocks }) {
+  constructor({ store, dataDir, resourceCatalog = {}, installationAdapters = {}, chooseDirectory }) {
     this.store = store;
     this.dataDir = dataDir;
-    this.sharedStore=sharedStore;this.sharedDirectory=sharedDirectory;this.sharedLocks=sharedLocks??new Map();
     this.catalog = resourceCatalog;
     this.adapters = installationAdapters;
     this.openDirectoryDialog = chooseDirectory;
@@ -43,16 +42,13 @@ export class Installations {
     return this.store.getSetting(settingKey(moduleId)) ?? { optionalIds: [], selectionRevision: 0, installed: {}, task: null };
   }
 
-  save(moduleId, value) {
-    this.store.setSetting(settingKey(moduleId), value);
-    if(this.sharedStore&&Object.keys(value.installed||{}).length){const shared=this.sharedStore.getSetting(settingKey(moduleId))??{optionalIds:[],selectionRevision:0,installed:{},task:null};this.sharedStore.setSetting(settingKey(moduleId),{...shared,installed:{...shared.installed,...value.installed}});}
-  }
+  save(moduleId, value) { this.store.setSetting(settingKey(moduleId), value); }
 
   definition(moduleId) { return structuredClone(Object.hasOwn(this.catalog, moduleId) ? this.catalog[moduleId] : productionCatalog[moduleId]); }
 
-  defaultDirectory(moduleId) { return join(this.sharedDirectory||this.dataDir, 'resources', moduleId); }
+  defaultDirectory(moduleId) { return join(this.dataDir, 'resources', moduleId); }
 
-  directory(moduleId) { return this.saved(moduleId).directory || this.sharedStore?.getSetting(settingKey(moduleId))?.directory || this.defaultDirectory(moduleId); }
+  directory(moduleId) { return this.saved(moduleId).directory || this.defaultDirectory(moduleId); }
 
   async chooseDirectory(moduleId, input) {
     fields(input, []);
@@ -103,36 +99,17 @@ export class Installations {
     return null;
   }
 
-  verifiedRecord(moduleId,definition,resource) {
-    const candidates=[{moduleId,record:this.saved(moduleId).installed[resource.id]}];
-    if(this.sharedStore)for(const {id} of moduleDefinitions){const other=this.definition(id),match=other.resources.find(entry=>entry.id===resource.id&&(id===moduleId||resource.sharedKey&&entry.sharedKey===resource.sharedKey));if(match&&this.fingerprint(other,match)===this.fingerprint(definition,resource))candidates.push({moduleId:id,record:this.sharedStore.getSetting(settingKey(id))?.installed?.[resource.id]});}
-    if(resource.sharedKey)for(const {id} of moduleDefinitions){
-      if(id===moduleId)continue;
-      const other=this.definition(id),match=other.resources.find(entry=>entry.sharedKey===resource.sharedKey&&entry.id===resource.id);
-      if(match&&this.fingerprint(other,match)===this.fingerprint(definition,resource))candidates.push({moduleId:id,record:this.saved(id).installed[resource.id]});
-    }
-    for(const candidate of candidates){
-      const record=candidate.record;if(!record||record.fingerprint!==this.fingerprint(definition,resource))continue;
-      const directory=record.directory||this.defaultDirectory(candidate.moduleId);
-      if(!resource.sharedKey&&!sameDirectory(directory,this.directory(moduleId)))continue;
-      const verify=this.adapters[resource.adapterId]?.verifySync;
-      try{if(verify&&verify({moduleId,resource,directory})!==true)continue;}catch{continue;}
-      return {...record,directory,shared:candidate.moduleId!==moduleId};
-    }
-    return null;
-  }
-
   resources(moduleId, definition, optionalIds, saved) {
     return definition.resources.map(resource => {
-      const record = this.verifiedRecord(moduleId,definition,resource);
-      const installed = !!record;
+      const record = saved.installed[resource.id];
+      const installed = record?.fingerprint === this.fingerprint(definition, resource)
+        && sameDirectory(record.directory || this.defaultDirectory(moduleId), this.directory(moduleId));
       const reason = installed ? null : this.availability(resource);
       return {
         id: resource.id, name: resource.name, version: resource.version ?? null,
         required: resource.required, status: installed ? 'installed' : reason ? 'pending' : 'available',
         sourceLabel: resource.sourceLabel, downloadBytes: size(resource.downloadBytes), installedBytes: size(resource.installedBytes),
         selected: resource.required || optionalIds.includes(resource.id), ...(reason ? { reason } : {}),
-        ...(record?{installationDirectory:record.directory,shared:record.shared}:{}),
       };
     });
   }
@@ -188,11 +165,8 @@ export class Installations {
     if (this.closing) throw new WorkbenchError(409, '工作台正在关闭。');
     if (!this.store.module(moduleId).enabled) throw new WorkbenchError(409, '请先添加这个模块。');
     if (this.active.has(moduleId)) throw new WorkbenchError(409, '这个模块已有安装任务，请等待结束或取消。');
-    if(this.sharedLocks?.has('install:'+moduleId))throw new WorkbenchError(409,'其他实例正在安装这个共享资源，请等待完成。');
     if (this.choosingModule === moduleId) throw new WorkbenchError(409, '请先完成安装文件夹选择，再确认安装。');
     const { plan, definition, remaining } = this.buildPlan(moduleId, input.optionalIds);
-    const lockKeys=[...new Set(remaining.map(resource=>'resource:'+(resource.sharedKey||resource.id)))];
-    if(lockKeys.some(key=>this.sharedLocks?.has(key)))throw new WorkbenchError(409,'其他实例正在安装同一共享资源，请等待完成。');
     if (plan.planId !== input.planId) throw new WorkbenchError(409, '安装清单已变化，请重新查看后确认。');
     if (!plan.canInstall) throw new WorkbenchError(409, plan.reasons.join(' '));
     const task = { id: randomUUID(), moduleId, directory: plan.directory, status: 'queued', stage: '等待安装', completedBytes: 0, totalBytes: null, currentResourceId: null, at: timestamp() };
@@ -201,9 +175,7 @@ export class Installations {
     this.save(moduleId, saved);
     const job = { task, controller: new AbortController(), promise: null };
     this.active.set(moduleId, job);
-    this.sharedLocks?.set('install:'+moduleId,job);
-    for(const key of lockKeys)this.sharedLocks?.set(key,job);
-    job.promise = Promise.resolve().then(() => this.run(moduleId, job, definition, remaining)).finally(() => {this.active.delete(moduleId);for(const key of ['install:'+moduleId,...lockKeys])if(this.sharedLocks?.get(key)===job)this.sharedLocks.delete(key);});
+    job.promise = Promise.resolve().then(() => this.run(moduleId, job, definition, remaining)).finally(() => this.active.delete(moduleId));
     return { task: { ...task } };
   }
 

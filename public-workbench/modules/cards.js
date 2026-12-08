@@ -10,20 +10,19 @@ export function mount(root, ctx) {
   let tab = 'overview';
   let listGeneration = 0;
   root.innerHTML = `<div class="module-heading">${moduleIcon('cards','large')}<div class="heading-title"><h1>角色卡</h1>${help('作品和聊天保存在工作台独立目录，可通过导入载入 PNG 或 JSON 角色卡。','角色卡说明')}</div><div class="remove-control"><button class="button ghost small" id="remove-module" type="button">移除入口</button><small>保留配置与资料</small></div></div>
-    <div class="module-tabs" role="tablist" aria-label="模块页面">${[['overview','创作'],['resources','内置组件'],['config','接入配置'],['records','运行记录']].map(([id,label])=>`<button id="tab-${id}" type="button" role="tab" data-tab="${id}" aria-controls="cards-${id}" aria-selected="${id==='overview'}" tabindex="${id==='overview'?0:-1}">${label}</button>`).join('')}</div>
+    <div class="module-tabs" role="tablist" aria-label="模块页面">${[['overview','创作'],['resources','资源安装'],['config','接入配置'],['records','运行记录']].map(([id,label])=>`<button id="tab-${id}" type="button" role="tab" data-tab="${id}" aria-controls="cards-${id}" aria-selected="${id==='overview'}" tabindex="${id==='overview'?0:-1}">${label}</button>`).join('')}</div>
     <section id="cards-overview" role="tabpanel" aria-labelledby="tab-overview">
       <div id="card-library"><div class="panel-heading"><h2>我的作品</h2><div class="card-library-actions"><button class="button" id="import-card" type="button">${icon('upload')}导入</button><button class="button primary" id="create-card" type="button">${icon('plus')}新建人设</button></div></div><input id="card-import-file" type="file" accept=".json,.png" hidden><div id="card-list" aria-live="polite"><p>正在读取作品…</p></div></div>
-      <div id="card-editor" hidden><div class="card-editor-heading"><button class="button small" type="button" id="back-to-cards">${icon('chevron')}作品列表</button><h2 id="editing-card-name"></h2><button type="button" class="button small card-editor-immerse" id="cards-immerse">${icon('expand')}沉浸模式</button></div><div id="card-editor-frame"></div></div>
+      <div id="card-editor" hidden><div class="card-editor-heading"><button class="button small" type="button" id="back-to-cards">${icon('chevron')}作品列表</button><h2 id="editing-card-name"></h2></div><div id="card-editor-frame"></div></div>
       <p id="card-feedback" class="form-feedback" role="status"></p>
     </section>
     <section id="cards-resources" role="tabpanel" aria-labelledby="tab-resources" hidden><div class="panel glass"><div class="panel-heading"><h2>角色卡编辑组件</h2><span class="status-chip good">随工作台提供</span></div><p>编辑器、写作参考与导出工具已内置，无需另外下载。</p><div class="card-resource-meta"><span>角色卡创作组件</span><span>下载量 0 B</span></div></div></section>
-    <section id="cards-config" role="tabpanel" aria-labelledby="tab-config" hidden><div class="panel glass"><div class="panel-heading"><h2>创作设置</h2></div><div class="field"><label for="card-workspace-path">作品目录</label><input id="card-workspace-path" readonly spellcheck="false"></div><p id="card-config-feedback" class="form-feedback" role="status"></p></div></section>
+    <section id="cards-config" role="tabpanel" aria-labelledby="tab-config" hidden><div class="panel glass"><div class="panel-heading"><h2>创作设置</h2></div><div class="field"><label for="card-workspace-path">作品目录</label><input id="card-workspace-path" readonly spellcheck="false"></div><button class="button primary" id="card-chat-settings" type="button">对话接入设置</button><p id="card-config-feedback" class="form-feedback" role="status"></p></div></section>
     <section id="cards-records" role="tabpanel" aria-labelledby="tab-records" hidden></section>`;
   const find = selector => root.querySelector(selector);
-  find('#cards-immerse').addEventListener('click',()=>ctx.immersion.enter('cards'));
   window.addEventListener('card-studio-selection',event=>{
-    if((!ctx.instanceId||event.detail?.frame===frame)&&typeof event.detail?.name==='string'){selected=event.detail.name;find('#editing-card-name').textContent=selected;}
-  },{signal:ctx.signal});
+    if(typeof event.detail?.name==='string'){selected=event.detail.name;find('#editing-card-name').textContent=selected;}
+  });
   const feedback = (message, failed = false) => { find('#card-feedback').textContent=message; find('#card-feedback').className=`form-feedback${failed?' error':''}`; };
   const ensureStudio = async () => {
     if (!studio) studio = await ctx.api('/api/modules/cards/studio',{method:'POST',body:{},timeoutMs:30000});
@@ -36,15 +35,13 @@ export function mount(root, ctx) {
     try { await Promise.race([frame.contentWindow[method](),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('保存草稿超时，请重试。')),7000);})]); }
     finally { clearTimeout(timer); }
   };
-  const flushDrafts = () => frameCall('__flushDrafts');
-  const prepareExit = async () => {
+  window.__workbenchFlushDrafts = () => frameCall('__flushDrafts');
+  window.__workbenchPrepareExit = async () => {
     document.body.inert=true;
     try {await frameCall('__prepareDraftExit');}
-    catch(error){cancelExit();throw error;}
+    catch(error){window.__workbenchCancelExit();throw error;}
   };
-  const cancelExit = () => {document.body.inert=false;frame?.contentWindow?.__cancelDraftExit?.();};
-  if(ctx.registerDraftHooks)ctx.registerDraftHooks({flush:flushDrafts,prepareExit,cancelExit});
-  else {window.__workbenchFlushDrafts=flushDrafts;window.__workbenchPrepareExit=prepareExit;window.__workbenchCancelExit=cancelExit;}
+  window.__workbenchCancelExit = () => {document.body.inert=false;frame?.contentWindow?.__cancelDraftExit?.();};
   async function ensureFrame() {
     await ensureStudio();
     if (!frame) {
@@ -85,7 +82,7 @@ export function mount(root, ctx) {
     }catch(error){find('#card-list').innerHTML=`<div class="panel glass"><p class="form-feedback error">${e(error.message)}</p><button class="button" id="retry-card-list" type="button">重新读取</button></div>`;find('#retry-card-list').onclick=loadCards;}
   }
   async function selectTab(next, focus = false) {
-    if(next!==tab) await flushDrafts();
+    if(next!==tab) await window.__workbenchFlushDrafts();
     tab=next;ctx.ui.moduleTabs.cards=tab;
     root.querySelectorAll('[data-tab]').forEach(button=>{const active=button.dataset.tab===tab;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;find(`#cards-${button.dataset.tab}`).hidden=!active;});
     if(tab==='records'){await ctx.refresh();find('#cards-records').innerHTML=`<div class="panel glass"><h2>运行记录</h2>${eventList(ctx.state.events.filter(event=>event.moduleId==='cards'),ctx.state.modules)}</div>`;}
@@ -96,7 +93,7 @@ export function mount(root, ctx) {
     button.addEventListener('click',()=>selectTab(button.dataset.tab).catch(error=>ctx.notify(error.message,true)));
     button.addEventListener('keydown',event=>{const tabs=['overview','resources','config','records'];let next;if(event.key==='ArrowRight')next=tabs[(tabs.indexOf(tab)+1)%4];if(event.key==='ArrowLeft')next=tabs[(tabs.indexOf(tab)+3)%4];if(event.key==='Home')next=tabs[0];if(event.key==='End')next=tabs.at(-1);if(next){event.preventDefault();void selectTab(next,true).catch(error=>ctx.notify(error.message,true));}});
   });
-  find('#back-to-cards').onclick=()=>ctx.action(find('#back-to-cards'),async()=>{await flushDrafts();find('#card-editor').hidden=true;find('#card-library').hidden=false;await loadCards();});
+  find('#back-to-cards').onclick=()=>ctx.action(find('#back-to-cards'),async()=>{await window.__workbenchFlushDrafts();find('#card-editor').hidden=true;find('#card-library').hidden=false;await loadCards();});
   find('#remove-module').onclick=()=>ctx.action(find('#remove-module'),async()=>{
     try {
       await window.__workbenchPrepareExit();
@@ -122,5 +119,7 @@ export function mount(root, ctx) {
       await loadCards();await openCard(result.dir.replaceAll('\\','/').split('/').pop());
     });
   };
+  find('#card-chat-settings').textContent='共用 AI 连接';
+  find('#card-chat-settings').onclick=()=>ctx.navigate('settings');
   void loadCards();
 }

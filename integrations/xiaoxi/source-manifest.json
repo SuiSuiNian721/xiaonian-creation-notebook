@@ -10,8 +10,8 @@
     {
       "path": "AGENTS.md",
       "sourcePath": "desktop/workspace-AGENTS.md",
-      "sha256": "6bc3bdfb082ea870b363539d642fd496f6402075b2b11da0b7015702f5a9ecb2",
-      "size": 3849,
+      "sha256": "2b209f35164ca44b9c9b53e5f294cf5283477988422b8a3d4fa635f34fab6d10",
+      "size": 3866,
       "sourceSha256": "fcf5412795e0809ce2c7b57bbe4287b5046b84c5f6181012c7ea2013d3984d48",
       "sourceSize": 3833,
       "adapted": true
@@ -322,11 +322,8 @@
     {
       "path": "tools/artifact-ui.mjs",
       "sourcePath": "tools/artifact-ui.mjs",
-      "sha256": "a1b1c3fc7657cbfb3f25da381c5ac3516349a7a61c1a850470712e1926511c90",
-      "size": 10505,
-      "sourceSha256": "9818f6ceb7605229b7509dc9dc798b4efbf6214e8ea7bf84880b0838515b73e3",
-      "sourceSize": 8741,
-      "adapted": true
+      "sha256": "9818f6ceb7605229b7509dc9dc798b4efbf6214e8ea7bf84880b0838515b73e3",
+      "size": 8741
     },
     {
       "path": "tools/bagua-rules.mjs",
@@ -337,8 +334,8 @@
     {
       "path": "tools/bridge-messages.mjs",
       "sourcePath": "tools/bridge-messages.mjs",
-      "sha256": "6ba7a790eb582d6c9b8cfbc245c30b8934c0277da30c1ab41f835535be46365a",
-      "size": 7233,
+      "sha256": "c69808f7e0675835395ffe492d1e830d3fea1f34f2ac651a7e61fa00431ac93d",
+      "size": 2758,
       "sourceSha256": "376aee08a34d116102b0ba496c4df12220c3d1efa964b432e8e5e1229eb70fc2",
       "sourceSize": 2622,
       "adapted": true
@@ -346,8 +343,8 @@
     {
       "path": "tools/bridge.mjs",
       "sourcePath": "tools/bridge.mjs",
-      "sha256": "0af2c3345d9a3ae86fb220d4a70137a7ae15b8c548abaf8f847c1fa0813ffb83",
-      "size": 8746,
+      "sha256": "511eb192848736dce82f0edcf82f3a81fbd5447749860b2807f7cd3114b9726b",
+      "size": 7384,
       "sourceSha256": "eee9ef109d973ac660cb8975359dd641e60693aea7a501433d97496236ba9428",
       "sourceSize": 7464,
       "adapted": true
@@ -370,8 +367,8 @@
     {
       "path": "tools/chat-avatars.mjs",
       "sourcePath": "tools/chat-avatars.mjs",
-      "sha256": "fd35e5fcafa6594c13a5a1ef62d0c99d964f10bb47dac62114a9b1e9fdd2aeed",
-      "size": 7776,
+      "sha256": "9439a7a8ca3ee1abdbf35dbdd851d54d91ce3bef4f33006c74e87d9fb227f1e6",
+      "size": 6941,
       "sourceSha256": "53c70497c1bca1469b92a25e5e4e253e53448bf8ed364b8944ee387029290316",
       "sourceSize": 6357,
       "adapted": true
@@ -397,8 +394,8 @@
     {
       "path": "tools/chat-recovery-ui.mjs",
       "sourcePath": "tools/chat-recovery-ui.mjs",
-      "sha256": "85a6e1f543a87bc6199c66f463d2f0fdc2405cb11bbd8ef5efb601ccccda0aec",
-      "size": 13448,
+      "sha256": "3812eabd8367ee9c7b825bab7877115e7d74a473c5b0ab855c37b38ce087ecd0",
+      "size": 11671,
       "sourceSha256": "c3f7378414cdbf7f3eb1b31b841cde54883ea56b810bb65bf6424ba2e420724f",
       "sourceSize": 11757,
       "adapted": true
@@ -415,15 +412,14 @@
     {
       "path": "tools/chat-stream-ui.mjs",
       "sourcePath": "tools/chat-stream-ui.mjs",
-      "sha256": "5a2b58327d1b6180825a3618f48117e20e26617f2b26a3c3b0bfd9eb20ff5376",
-      "size": 4510,
-      "adapted": true
+      "sha256": "67ebb5bc7d4d56acaa59f0e70b194ac6b260d96477017ed75de5d39854a9e7b9",
+      "size": 4263
     },
     {
       "path": "tools/codex-app-server.mjs",
       "sourcePath": "tools/codex-app-server.mjs",
-      "sha256": "dda9c1ccfd61fab3ce9cf8322f2798cf39e996e250cfeb41ec8bb9c4c5b0bb6f",
-      "size": 35190,
+      "sha256": "980eb1d9ccf2474c2e0fd8133d08f1e877b3a8a85e7750d9657b46d66e20af7f",
+      "size": 32120,
       "sourceSha256": "222b0115be7a5cb9c7d65b92677b64b380e79cea6345af99074559c37cdedf8a",
       "sourceSize": 32134,
       "adapted": true
@@ -431,8 +427,8 @@
     {
       "path": "tools/codex-bridge.mjs",
       "sourcePath": "tools/codex-bridge.mjs",
-      "sha256": "5568da1df4f20636a5f968cdb2d38d7b0a43b030699331980147a71960594e73",
-      "size": 49755,
+      "sha256": "9789e7b8fbaafde7fd8b2d934c12e9229e8ba9c29ac3bf0ab108fe5ed51ef40d",
+      "size": 49203,
       "sourceSha256": "c07814ffa9c8e3f0886e138d93cf7cd1c064143975f350fd4f4e92a99e91008f",
       "sourceSize": 49153,
       "adapted": true
@@ -503,18 +499,16 @@
     {
       "path": "tools/persona-ui.mjs",
       "sourcePath": null,
-      "sha256": "54f4d6a8f373d3054d0dc34435e43906f42345e50c4e1464879c3761d9bc5965",
-      "size": 6649,
+      "sha256": "59f3dd0d093410475e0f5eeb51a68ed010a645d4809a575fdc99406d879ddca4",
+      "size": 6564,
       "origin": "workbench",
-      "adapted": true,
-      "sourceSha256": "59f3dd0d093410475e0f5eeb51a68ed010a645d4809a575fdc99406d879ddca4",
-      "sourceSize": 6564
+      "adapted": true
     },
     {
       "path": "tools/personas.mjs",
       "sourcePath": "tools/personas.mjs",
-      "sha256": "8ac397a0bce9600b0eefd8a5436ca0661fdc4cbd8b0665d0d4d36947a3302d92",
-      "size": 10150,
+      "sha256": "6f47632c4c2609bed9576987d8665a11bdb869d28f0d14a982fa0de091cfd97e",
+      "size": 11668,
       "sourceSha256": "b49c2d59db7f7b7f2fa03ac852d6a6211330525f8b0d9c896e273e9d0bb14c0d",
       "sourceSize": 3634,
       "adapted": true
@@ -534,8 +528,8 @@
     {
       "path": "tools/studio.mjs",
       "sourcePath": "tools/studio.mjs",
-      "sha256": "557ae436367f2891870bb2e318c191f8277779ac081a29b699cfdc33f0d83b4f",
-      "size": 319406,
+      "sha256": "e32aa1409add859a6726552106e9f3e051cc769dce3ebf2fc16a17e043609fd9",
+      "size": 305591,
       "sourceSha256": "e70744c283dc6b86ae798a4372b6b2bf752c3b7b182ef1b686e988e7136d313a",
       "sourceSize": 302866,
       "adapted": true
@@ -549,11 +543,8 @@
     {
       "path": "tools/user-profile.mjs",
       "sourcePath": "tools/user-profile.mjs",
-      "sha256": "468f5f4c0531302f4e531477774d1c4a582615cc06edce14ace3fd1d399552a2",
-      "size": 2676,
-      "sourceSha256": "36230aa14dc2f639e22034f78cfd6186ef0da4001084896ccbd251e3b40d66fd",
-      "sourceSize": 1593,
-      "adapted": true
+      "sha256": "36230aa14dc2f639e22034f78cfd6186ef0da4001084896ccbd251e3b40d66fd",
+      "size": 1593
     },
     {
       "path": "tools/workflow-write-intent.mjs",
@@ -753,21 +744,15 @@
     {
       "path": "workflow/助手共用规则.md",
       "sourcePath": null,
-      "sha256": "18100b5703c20e85288f81a3c78ef898a2a6c4834660b618c18fa4021a82316f",
-      "size": 4006,
-      "origin": "workbench",
-      "sourceSha256": "8804a7599a65670252ad98335862b2cf676713e6a1e8eb88629431edb071449b",
-      "sourceSize": 1717,
-      "adapted": true
+      "sha256": "8804a7599a65670252ad98335862b2cf676713e6a1e8eb88629431edb071449b",
+      "size": 1717,
+      "origin": "workbench"
     },
     {
       "path": "workflow/小汐.md",
       "sourcePath": "workflow/小汐.md",
-      "sha256": "e6a8754c8ac60870ca11e29a2cc1141c9c2486b007b293723c70b4de2ad4fea1",
-      "size": 2501,
-      "sourceSha256": "67f4e5023fb1c1ffbec488ed78c69db5358090ae85f95b3356916ff9adbda45d",
-      "sourceSize": 4309,
-      "adapted": true
+      "sha256": "67f4e5023fb1c1ffbec488ed78c69db5358090ae85f95b3356916ff9adbda45d",
+      "size": 4309
     },
     {
       "path": "workflow/角色卡/01-世界观.md",
@@ -924,20 +909,6 @@
       "sourcePath": "workflow/预设制作规则.md",
       "sha256": "20479548837941b736a8e3edee6becf4e565c9bfb54894a80eaf492f8d3411ba",
       "size": 3943
-    },
-    {
-      "path": "tools/card-tools.mjs",
-      "sourcePath": "tools/card-tools.mjs",
-      "adapted": true,
-      "sha256": "83d68d6fff2546714e8cef535f9c0b1ed06efa060416e778ee20d37a7f3312e8",
-      "size": 14456
-    },
-    {
-      "path": "tools/model-response.mjs",
-      "sourcePath": "tools/model-response.mjs",
-      "sha256": "4b1c9687867c3ad45ede6c224ebd0d89f2baf48b98c40c5e196e8af715a43f4c",
-      "size": 5370,
-      "adapted": true
     }
   ],
   "excluded": [

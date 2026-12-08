@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $workbenchRoot = $PSScriptRoot
-$packaged = Join-Path $workbenchRoot 'dist-workbench-release\win-unpacked\小念的创作笔记.exe'
-Write-Host '正在打开小念的创作笔记…'
-foreach ($name in @('ELECTRON_RUN_AS_NODE', 'AI_FUTURE_WORKBENCH_QA', 'AI_FUTURE_WORKBENCH_QA_SUITE', 'AI_FUTURE_WORKBENCH_QA_DIR', 'AI_FUTURE_WORKBENCH_PROFILE_DIR')) {
+$packaged = Join-Path $workbenchRoot 'dist-workbench\win-unpacked\AI未来 工作台.exe'
+Write-Host '正在打开 AI-未来 工作台…'
+foreach ($name in @('ELECTRON_RUN_AS_NODE', 'AI_FUTURE_WORKBENCH_QA', 'AI_FUTURE_WORKBENCH_QA_DIR', 'AI_FUTURE_WORKBENCH_PROFILE_DIR')) {
     Remove-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue
 }
 try {

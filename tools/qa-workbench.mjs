@@ -60,19 +60,17 @@ export async function runQa({window,runtime,qaDir,dialog}) {
     await click('.help-button');assert.equal(await js(`document.querySelector('#help-tooltip').hidden`),false);
     await click('h1');assert.equal(await js(`document.querySelector('#help-tooltip').hidden`),true);
     checks.push('首页无口号与常驻教学段落，info 支持焦点、点击和 Escape 关闭');
-    await view('catalog'); assert.equal(await js(`document.querySelectorAll('[data-module-card]').length`),9);
-    await fill('#module-search','ComfyUI');assert.equal(await js(`document.querySelectorAll('[data-module-card]').length`),2);
+    await view('catalog'); assert.equal(await js(`document.querySelectorAll('[data-module-card]').length`),8);
+    await fill('#module-search','ComfyUI');assert.equal(await js(`document.querySelectorAll('[data-module-card]').length`),1);
     await fill('#module-search','');await click('[data-category="companion"]');assert.equal(await js(`document.querySelectorAll('[data-module-card]').length`),3);
-    await click('[data-category="all"]');await shot('catalog');checks.push('九模块目录、搜索和分类可用');
+    await click('[data-category="all"]');await shot('catalog');checks.push('八模块目录、搜索和分类可用');
     await click('.skip-link');await pause(150);
     assert.equal(await js('location.hash'),'#/catalog');
     assert.equal(await js('document.activeElement.id'),'main-content');
     checks.push('跳到工作区仅移动焦点，保持当前模块目录路由');
 
     await add('drawing');
-    await add('comfyui');
-    await add('voice');
-    await view('module/voice');
+    await view('module/drawing');
     assert.equal(await js(`Boolean(document.querySelector('#tab-resources'))`),true,'模块内应提供资源安装入口');
     await click('#tab-resources');
     await waitFor('模块资源清单',()=>js(`Boolean(document.querySelector('#resource-plan-preview'))`));
@@ -97,8 +95,8 @@ export async function runQa({window,runtime,qaDir,dialog}) {
       assert.equal(await js(`document.querySelector('#resource-directory').value`),originalDirectory);
       await click('#choose-resource-directory');
       await waitFor('文件夹选择回填',()=>js(`document.querySelector('#resource-directory').value===${JSON.stringify(pickedDirectory)}&&!document.querySelector('#choose-resource-directory').disabled`));
-      assert.equal((await api('/api/modules/voice/resources')).directory,pickedDirectory);
-      assert.notEqual((await api('/api/modules/drawing/resources')).directory,pickedDirectory);
+      assert.equal((await api('/api/modules/drawing/resources')).directory,pickedDirectory);
+      assert.notEqual((await api('/api/modules/voice/resources')).directory,pickedDirectory);
       await click('#choose-resource-directory');
       await waitFor('选择器异常恢复',async()=>pickerCalls===3&&await js(`!document.querySelector('#choose-resource-directory').disabled&&document.querySelector('#resource-feedback').classList.contains('error')`));
       assert.equal(await js(`document.querySelector('#resource-directory').value`),pickedDirectory);
@@ -123,7 +121,7 @@ export async function runQa({window,runtime,qaDir,dialog}) {
     checks.push('添加仅启用入口；模块内前置必选，未知大小如实呈现，未接入安装器不能执行');
     await testResourceView({js,click,text,waitFor,shot});
     checks.push('隔离界面夹具验证可选文件选择、总量、过期确认、安装进度与取消；夹具未执行下载');
-    await config('comfyui');
+    await config('drawing');
     await fill('[name="comfyPath"]',`  ${qaDir}  `);await fill('[name="outputPath"]',join(qaDir,'missing-output'));await fill('[name="serviceUrl"]','http://127.0.0.1:8188');
     await saveConfig();assert.equal((await state()).modules.find(m=>m.id==='drawing').config.comfyPath,qaDir);
     assert.equal(await js(`document.querySelector('[name="comfyPath"]').value`),qaDir);
@@ -133,10 +131,10 @@ export async function runQa({window,runtime,qaDir,dialog}) {
     checks.push('配置真实保存；有效与缺失路径分别呈现，不启动外部工具');
 
     await fill('[name="serviceUrl"]','http://127.0.0.1:8189');
-    await config('voice');
+    await add('voice');await config('voice');
     assert.equal(await js(`document.querySelector('[name="serviceUrl"]').value`),'');
     await fill('[name="serviceUrl"]','http://127.0.0.1:9880');await saveConfig();
-    await config('comfyui');assert.equal(await js(`document.querySelector('[name="serviceUrl"]').value`),'http://127.0.0.1:8189');
+    await config('drawing');assert.equal(await js(`document.querySelector('[name="serviceUrl"]').value`),'http://127.0.0.1:8189');
     assert.equal((await state()).modules.find(m=>m.id==='drawing').config.serviceUrl,'http://127.0.0.1:8188');
     checks.push('模块配置互相隔离，切换模块保留未提交草稿');
 
@@ -149,7 +147,7 @@ export async function runQa({window,runtime,qaDir,dialog}) {
     assert.equal(await js(`document.querySelector('[name="serviceUrl"]').value`),'http://127.0.0.1:8190');
     assert.equal(await js(`document.querySelector('[name="comfyPath"]').value`),qaDir);
     assert.equal((await state()).modules.find(m=>m.id==='drawing').config.serviceUrl,'http://127.0.0.1:8189');
-    await view('home');await config('comfyui');
+    await view('home');await config('drawing');
     assert.equal(await js(`document.querySelector('[name="serviceUrl"]').value`),'http://127.0.0.1:8190');
     assert.equal(await js(`document.querySelector('[name="comfyPath"]').value`),qaDir);
     await saveConfig();checks.push('慢保存完成不会覆盖继续输入的新草稿');
@@ -167,8 +165,8 @@ export async function runQa({window,runtime,qaDir,dialog}) {
     await fill('[name="outputPath"]',join(qaDir,'missing-output'));await saveConfig();
     checks.push('保存与主题刷新重叠时使用保存响应回填，不清空配置且路径检查仍可用');
 
-    await view('module/drawing');await click('#remove-module');await waitFor('绘图已移除',async()=> !(await state()).modules.find(m=>m.id==='drawing').enabled);
-    await add('drawing');await config('comfyui');assert.equal(await js(`document.querySelector('[name="serviceUrl"]').value`),'http://127.0.0.1:8190');
+    await click('#remove-module');await waitFor('绘图已移除',async()=> !(await state()).modules.find(m=>m.id==='drawing').enabled);
+    await add('drawing');await config('drawing');assert.equal(await js(`document.querySelector('[name="serviceUrl"]').value`),'http://127.0.0.1:8190');
     checks.push('移除仅停用入口，重新添加恢复原配置');
 
     await view('characters');await fill('#new-character-name','测试角色 · 星禾');await fill('#new-character-description','这是一份隔离验收档案，用于检查共享人设与模块切换。');await submit('#create-character-form');
@@ -200,28 +198,19 @@ export async function runQa({window,runtime,qaDir,dialog}) {
     await waitFor('模块局部加载失败',()=>js(`Boolean(document.querySelector('#retry-module'))`));
     await view('module/drawing');await waitFor('其他模块继续可用',()=>js(`Boolean(document.querySelector('#tab-overview'))`));
     await view('module/companion');await waitFor('失败可重试',()=>js(`Boolean(document.querySelector('#retry-module'))`));
-    blockCompanion=false;await click('#retry-module');await waitFor('重试恢复',()=>js(`Boolean(document.querySelector('#companion-tab-stage'))`));
+    blockCompanion=false;await click('#retry-module');await waitFor('重试恢复',()=>js(`Boolean(document.querySelector('#tab-overview'))`));
     checks.push('模块加载失败隔离，其他模块可用，重试能恢复');
 
     for(const id of ['cards','training','qq','mc-skin','mc-play']) await add(id);
-    for(const id of ['training','mc-skin']) {await config(id);assert.ok(await js(`document.querySelectorAll('[data-setting]').length>0`));}
-    await view('module/qq');await waitFor('QQ 管理界面',()=>js(`Boolean(document.querySelector('#qq-tab-connect'))`));
-    assert.equal((await api('/api/modules/qq/state')).binding,null,'顶部选角不会自动绑定 QQ');
-    await view('module/mc-play');await waitFor('MC 陪玩连接界面',()=>js(`Boolean(document.querySelector('#mc-connection-form'))`));
+    for(const id of ['training','qq','mc-skin','mc-play']) {await config(id);assert.ok(await js(`document.querySelectorAll('[data-setting]').length>0`));}
     await view('module/cards');await click('#tab-overview');await shot('cards-overview');
     await runCardStudioQa({window,runtime,qaDir,js,click,fill,waitFor,shot,view,checks});
     await view('module/voice');await click('#tab-overview');await shot('voice-character-context');
-    await view('module/qq');await waitFor('QQ 接入表单',()=>js(`Boolean(document.querySelector('#qq-runtime-form'))`));
-    await js(`document.querySelector('#qq-external-options').open=true;void 0`);
-    await fill('#qq-runtime-mode','external');await fill('#qq-ws-url','ws://127.0.0.1:3001');await fill('#qq-expected-account','90001');
-    await submit('#qq-runtime-form');await waitFor('QQ 接入方式已保存',async()=> (await api('/api/modules/qq/state')).runtime.mode==='external');
-    const qqState=await api('/api/modules/qq/state');
-    assert.equal(qqState.runtime.external.wsUrl,'ws://127.0.0.1:3001/');assert.equal(qqState.runtime.external.accountId,'90001');
-    assert.equal(qqState.runtime.running,false);assert.equal(qqState.transport.status,'disconnected');assert.equal(qqState.paused,true);
+    await config('qq');await fill('[name="serviceUrl"]','ws://127.0.0.1:3001');await saveConfig();assert.equal((await state()).modules.find(m=>m.id==='qq').config.serviceUrl,'ws://127.0.0.1:3001');
     assert.equal((await state()).tasks.length,0);
     const externalRequests=requests.filter(url=>/^https?:/.test(url)&&new URL(url).origin!==runtime.url);
     assert.deepEqual(externalRequests,[]);assert.deepEqual(sockets,[]);
-    checks.push('九个模块全部在同一窗口打开；QQ 配置保存不会发起外部连接');
+    checks.push('八个模块全部在同一窗口打开；QQ 配置保存不会发起外部连接');
 
     await view('events');await fill('#event-filter','drawing');
     const eventsText=await text('#event-results');assert.ok(eventsText.includes('角色绘图'));assert.ok(!eventsText.includes('角色声音'));
@@ -229,24 +218,24 @@ export async function runQa({window,runtime,qaDir,dialog}) {
     checks.push('统一日志按模块过滤并可刷新');
     await view('home');await shot('desktop');
     await click('#theme-toggle');await waitFor('深色保存',async()=> (await state()).preferences.theme==='dark');await shot('desktop-dark');
-    await window.loadURL(runtime.url);await waitFor('重载后主题和数据恢复',()=>js(`document.documentElement.dataset.theme==='dark'&&document.querySelectorAll('[data-module-nav]').length===9`));
-    assert.equal((await state()).selectedCharacterId,second.id);checks.push('重载恢复主题、九模块和当前角色');
-    await config('voice');await shot('module-dark');await click('#tab-resources');await waitFor('深色资源页',()=>js(`Boolean(document.querySelector('#resource-plan-preview'))`));await shot('resources-dark');await click('#theme-toggle');await waitFor('浅色保存',async()=> (await state()).preferences.theme==='light');await click('#tab-config');await shot('module-config');
+    await window.loadURL(runtime.url);await waitFor('重载后主题和数据恢复',()=>js(`document.documentElement.dataset.theme==='dark'&&document.querySelectorAll('[data-module-nav]').length===8`));
+    assert.equal((await state()).selectedCharacterId,second.id);checks.push('重载恢复主题、八模块和当前角色');
+    await config('drawing');await shot('module-dark');await click('#tab-resources');await waitFor('深色资源页',()=>js(`Boolean(document.querySelector('#resource-plan-preview'))`));await shot('resources-dark');await click('#theme-toggle');await waitFor('浅色保存',async()=> (await state()).preferences.theme==='light');await click('#tab-config');await shot('module-config');
     await click('#tab-overview');await shot('module-overview');
     // Desktop zoom and compact widths are real renderer checks, separate from backend tests.
     await view('catalog');await window.webContents.setZoomFactor(1.25);await pause(250);
     assert.equal(await js(`document.documentElement.scrollWidth<=innerWidth`),true);await shot('zoom-125');await window.webContents.setZoomFactor(1);
-    window.setContentSize(1100,800);await pause(250);await shot('compact-desktop-catalog');
+    window.setMinimumSize(360,500);window.setContentSize(390,844);await pause(250);await shot('mobile-catalog');
     assert.equal(await js(`document.documentElement.scrollWidth<=innerWidth`),true);
-    await config('drawing');assert.equal(await js(`document.documentElement.scrollWidth<=innerWidth`),true);await shot('compact-desktop-config');
-    await config('voice');await click('#tab-resources');await waitFor('桌面窄窗口资源页',()=>js(`Boolean(document.querySelector('#resource-plan-preview'))`));assert.equal(await js(`document.documentElement.scrollWidth<=innerWidth`),true);await shot('compact-desktop-resources');
-    await click('#resource-plan-preview');await waitFor('桌面窄窗口确认页',()=>js(`document.querySelector('#installation-confirm')?.open===true`));assert.equal(await js(`document.querySelector('#installation-confirm').scrollWidth<=document.querySelector('#installation-confirm').clientWidth`),true);await shot('compact-desktop-resource-confirmation');await click('#cancel-resource-confirm');
+    await config('drawing');assert.equal(await js(`document.documentElement.scrollWidth<=innerWidth`),true);await shot('mobile-config');
+    await click('#tab-resources');await waitFor('小窗口资源页',()=>js(`Boolean(document.querySelector('#resource-plan-preview'))`));assert.equal(await js(`document.documentElement.scrollWidth<=innerWidth`),true);await shot('mobile-resources');
+    await click('#resource-plan-preview');await waitFor('小窗口确认页',()=>js(`document.querySelector('#installation-confirm')?.open===true`));assert.equal(await js(`document.querySelector('#installation-confirm').scrollWidth<=document.querySelector('#installation-confirm').clientWidth`),true);await shot('mobile-resource-confirmation');await click('#cancel-resource-confirm');
     window.setContentSize(1380,900);await pause(200);await view('home');
     await click('#activity-toggle');assert.equal(await js(`document.activeElement.id`),'close-activity');
     await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));void 0`);assert.equal(await js(`document.activeElement.id`),'activity-toggle');
     await config('drawing');await js(`document.querySelector('#tab-overview').focus();document.querySelector('#tab-overview').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));void 0`);
     assert.equal(await js(`document.querySelector('[role="tab"][aria-selected="true"]').dataset.tab`),'records');
-    checks.push('125% 缩放与 1100px 桌面窗口无横向溢出；抽屉焦点和标签页键盘操作可用');
+    checks.push('125% 缩放与 390px 无横向溢出；抽屉焦点和标签页键盘操作可用');
     assert.deepEqual(errors,[]);
     writeFileSync(join(qaDir,'result.json'),JSON.stringify({ok:true,checks,errors,network:{requestCount:requests.length,externalRequests,sockets},downloads:downloads.map(d=>({filename:d.path.split(/[\\/]/).at(-1),result:d.result})),moduleCount:(await state()).modules.length,installerUiFixtureUsed:true,realBusinessTasksExecuted:false,realResourceDownloads:false},null,2),'utf8');
     await view('home');await shot('final');
@@ -308,5 +297,5 @@ async function testResourceView({js,click,text,waitFor,shot}) {
   assert.equal(await js(`document.querySelector('#resource-plan-preview').disabled`),false);
   await js('window.__resourceFixtureController.abort();delete window.__resourceFixture;delete window.__mountResourceFixture;void 0');
   await click('#tab-overview');
-  await waitFor('恢复生产模块页面',()=>js(`Boolean(document.querySelector('#go-config'))`));
+  await waitFor('恢复生产绘图页面',()=>js(`Boolean(document.querySelector('#connect-comfy'))`));
 }

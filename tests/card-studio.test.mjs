@@ -85,8 +85,7 @@ test('Codex 启停会持久保存，重新启动仍可用，未登录时启用�
 test('资源快照只包含发布清单中的代码和默认资源，并记录原始 SHA256', async () => {
   const manifest = JSON.parse(await readFile(join(resources, 'source-manifest.json'), 'utf8'));
   assert.equal(manifest.source.version, '0.1.29');
-  assert.equal(manifest.files.length, 116);
-  assert.ok(manifest.files.some(file => file.path === 'tools/model-response.mjs'));
+  assert.equal(manifest.files.length, 114);
   for (const file of manifest.files) {
     assert.ok(!/^(cards|work|imports|dist|presets|worldbooks|node_modules|release)\//.test(file.path));
     const bytes = await readFile(join(resources, file.path));
@@ -95,12 +94,12 @@ test('资源快照只包含发布清单中的代码和默认资源，并记录�
   }
 });
 
-test('工作台创作助手默认小汐，移除两个内置选择并支持多项保存切换和删除回退', async t => {
+test('创作助手默认中性，保留内置人设并支持多项保存切换和删除回退', async t => {
   const app = await fixture(t);
   await app.studio.start();
   const initial = (await app.api('/api/persona')).data;
-  assert.equal(initial.activeId, 'xiaoxi');
-  assert.deepEqual(initial.personas.map(item => item.id), ['xiaoxi']);
+  assert.equal(initial.activeId, 'neutral');
+  assert.deepEqual(initial.personas.map(item => item.id), ['neutral', 'xiaoxi', 'momo']);
   const create = await app.api('/api/personas', { name: '顾问甲', prompt: '交流简洁，先说明理由。' });
   assert.equal(create.status, 200, JSON.stringify(create.data));
   const one = create.data.persona;
@@ -116,8 +115,8 @@ test('工作台创作助手默认小汐，移除两个内置选择并支持多�
   assert.equal(saved.personas.find(item => item.id === two.id).prompt, '关注叙事细节。');
   const response = await fetch(app.url + '/card-studio/api/personas', { method: 'DELETE', headers: { origin: app.url, 'content-type': 'application/json' }, body: JSON.stringify({ id: one.id }) });
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).activeId, 'xiaoxi');
-  assert.equal((await app.api('/api/persona', { id: 'momo' })).status, 400);
+  assert.equal((await response.json()).activeId, 'neutral');
+  assert.equal((await app.api('/api/persona', { id: 'momo' })).data.activeId, 'momo');
   assert.equal((await app.api('/api/persona', { id: 'xiaoxi' })).data.activeId, 'xiaoxi');
   assert.equal((await app.api('/api/personas', { id: 'neutral', name: '改内置', prompt: '禁止修改内置。' })).status, 400);
 });

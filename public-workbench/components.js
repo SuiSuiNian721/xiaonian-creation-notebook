@@ -6,8 +6,6 @@ const paths = {
   cards: '<rect x="5" y="3" width="15" height="18" rx="3"/><path d="M2 7v11a3 3 0 0 0 3 3M10 16h5"/><circle cx="12.5" cy="9.5" r="2.5"/>',
   training: '<path d="M9 3h6M9 21h6M3 9v6M21 9v6"/><rect x="6" y="6" width="12" height="12" rx="3"/><path d="m9 13 2-3 2 4 2-3"/>',
   drawing: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m3 18 6-5 4 3 4-6 4 5"/>',
-  comfyui: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-7 4 4 2-4 2Zm-8 3h3"/>',
-  play: '<path d="m8 5 11 7-11 7Z"/>',
   voice: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M8 22h8"/>',
   companion: '<path d="m12 3 2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7Z"/><path d="m19 3 1 2 2 1-2 1-1 2-1-2-2-1 2-1Z"/>',
   qq: '<path d="M21 11a9 9 0 0 1-9 9H5l-3 2 1-6a9 9 0 1 1 18-5Z"/><path d="M7 11h.01M12 11h.01M17 11h.01"/>',
@@ -29,8 +27,6 @@ const paths = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   link: '<path d="m10 13 4-4M8 16l-1 1a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M16 8l1-1a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(0 0) scale(.95)"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
-  expand: '<path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/>',
-  back: '<path d="M19 12H5m6-6-6 6 6 6"/>',
 };
 export function icon(name, className = '') {
   return `<svg class="icon ${escape(className)}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.grid}</svg>`;
@@ -39,7 +35,7 @@ export function hydrateIcons(root = document) { root.querySelectorAll('[data-ico
 export function help(text, label = '查看说明') {
   return `<button type="button" class="help-button" data-help="${escape(text)}" aria-label="${escape(label)}" aria-expanded="false">${icon('info')}</button>`;
 }
-export const moduleIcon = (id, extra = '') => {const symbol=id==='companion-lite'?'companion':id==='voice-design'?'voice':id.startsWith('character-')?'cards':id;return `<span class="module-icon tone-${escape(symbol)} ${escape(extra)}">${icon(symbol)}</span>`;};
+export const moduleIcon = (id, extra = '') => `<span class="module-icon tone-${escape(id)} ${escape(extra)}">${icon(id)}</span>`;
 export function dateLabel(value) {
   if (!value) return '尚未打开';
   const date = new Date(value);

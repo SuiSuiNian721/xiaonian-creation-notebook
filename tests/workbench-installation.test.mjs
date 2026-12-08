@@ -58,17 +58,7 @@ test('外部模块清单声明待接入前置，预览只读，添加不创建�
   const cards = await app.api(route('cards'));
   assert.equal(cards.prerequisitesReady, true);
   assert.deepEqual(cards.resources, []);
-  const skin = await app.api(route('mc-skin'));
-  assert.equal(skin.prerequisitesReady, true);
-  assert.deepEqual(skin.resources, []);
-  const play = await app.api(route('mc-play'));
-  assert.equal(play.prerequisitesReady, true);
-  assert.deepEqual(play.resources, []);
-  const training = await app.api(route('training'));
-  assert.equal(training.prerequisitesReady, true);
-  assert.deepEqual(training.resources, []);
-  assert.equal(training.task, null);
-  for (const id of ['drawing']) {
+  for (const id of ['training', 'drawing', 'voice', 'companion', 'qq', 'mc-skin', 'mc-play']) {
     const state = await app.api(route(id));
     assert.equal(state.httpStatus, 200);
     assert.equal(state.moduleId, id);
@@ -90,11 +80,8 @@ test('外部模块清单声明待接入前置，预览只读，添加不创建�
     assert.equal((await app.api(route(id, 'install'), { planId: plan.planId, optionalIds: [] })).httpStatus, 409);
     assert.equal((await app.api(route(id))).task, null);
   }
-  for(const id of ['voice','voice-design']){const state=await app.api(route(id));assert.equal(state.prerequisitesReady,true);assert.deepEqual(state.resources,[]);assert.equal(state.task,null);}
   assert.deepEqual((await app.api('/api/state')).tasks, []);
-  assert.ok((await readdir(app.dataDir)).every(name => /^(?:workbench|instances)\.sqlite(?:-wal|-shm)?$/.test(name) || ['mcp-connection.json','instances','instances.lock','shared-voice'].includes(name)));
-  assert.deepEqual(await readdir(join(app.dataDir,'shared-voice','studio','jobs')),[]);
-  assert.deepEqual(await readdir(join(app.dataDir,'instances')),[]);
+  assert.ok((await readdir(app.dataDir)).every(name => /^workbench\.sqlite(?:-wal|-shm)?$/.test(name) || name === 'mcp-connection.json'));
 });
 
 test('服务端强制纳入前置并拒绝无效选择和额外字段，未知大小保持 null', async t => {
@@ -319,7 +306,7 @@ test('启动时将意外退出留下的 queued 或 running 任务标为 interrup
       const state = await api(reopened.url, route(id));
       assert.equal(state.task.status, 'interrupted');
       assert.equal(state.task.completedBytes, 2);
-      assert.equal(state.prerequisitesReady, id==='voice');
+      assert.equal(state.prerequisitesReady, false);
     }
   } finally { await reopened.close(); }
 });

@@ -12,15 +12,7 @@ const activeTask = task => task && ['queued', 'running'].includes(task.status);
 const taskLabel = { queued:'等待安装', running:'正在安装', completed:'安装完成', failed:'安装失败', cancelled:'已取消', interrupted:'上次安装已中断' };
 const resourceLabel = { pending:'待接入', available:'未安装', installed:'已安装' };
 
-export function resourceReadiness(state) {
-  const required = state.resources.filter(resource => resource.required);
-  if (!required.length) return '此页无需安装组件';
-  const pending = required.filter(resource => resource.status === 'pending').map(resource => resource.name);
-  const available = required.filter(resource => resource.status === 'available').map(resource => resource.name);
-  return [pending.length ? '安装包尚未接入：'+pending.join('、') : '',available.length ? '待安装或验证：'+available.join('、') : ''].filter(Boolean).join('；') || '所列组件已安装';
-}
-
-export function mountInstallation(root, ctx, moduleId, {getPackage}={}) {
+export function mountInstallation(root, ctx, moduleId) {
   const base = `/api/modules/${encodeURIComponent(moduleId)}/resources`;
   const queues = ctx.ui.installationQueues ||= {};
   const drafts = ctx.ui.installationSelections ||= {};
@@ -77,7 +69,7 @@ export function mountInstallation(root, ctx, moduleId, {getPackage}={}) {
   function render() {
     if (!live()) return;
     root.innerHTML = `<section class="panel glass resource-panel">
-      <div class="panel-heading"><h2>资源安装</h2><span class="status-chip ${state.prerequisitesReady ? 'good' : ''}">${e(resourceReadiness(state))}</span></div>
+      <div class="panel-heading"><h2>资源安装</h2><span class="status-chip ${state.prerequisitesReady ? 'good' : ''}">${state.prerequisitesReady ? '前置已就绪' : '前置未就绪'}</span></div>
       <section class="resource-section"><div class="section-heading"><h3>前置依赖</h3><span class="resource-column-label">下载量 / 占用空间</span></div><div id="resource-prerequisites">${resourceRows(state.resources.filter(resource => resource.required),true) || '<p class="resource-empty">无需额外前置</p>'}</div></section>
       <section class="resource-section"><div class="section-heading"><h3>可选文件</h3></div><div id="resource-optionals">${resourceRows(state.resources.filter(resource => !resource.required),false) || '<p class="resource-empty">暂无可选文件</p>'}</div></section>
       <div class="field resource-directory"><label for="resource-directory">安装位置</label><div class="directory-picker"><input id="resource-directory" value="${e(state.directory)}" readonly spellcheck="false"><button id="choose-resource-directory" type="button" class="button" ${state.canChooseDirectory ? '' : 'disabled title="请在桌面工作台中选择文件夹"'}>${icon('folder')}选择文件夹</button></div>${state.resources.some(resource => resource.status === 'installed') ? '<p class="resource-location-note">更换位置后，已有文件保留在原文件夹，新位置需重新安装。</p>' : ''}</div>
@@ -141,7 +133,6 @@ export function mountInstallation(root, ctx, moduleId, {getPackage}={}) {
       plan = await api('/plan','POST',{optionalIds:selected});
       if (!live()) return;
       plan.optionalIds = selected;
-      plan.importedPackage = getPackage?.()??null;
       dialog.innerHTML = `<div class="installation-dialog-body"><div class="panel-heading"><h2 id="installation-confirm-title">确认安装</h2><button type="button" class="icon-button" id="close-resource-confirm" aria-label="关闭安装清单">${icon('close')}</button></div>
         <div class="installation-plan-list">${plan.resources.map(resource => `<div class="installation-plan-row"><div><strong>${e(resource.name)}</strong><small>${resource.required ? '必装' : '可选'}${resource.version ? ` · v${e(resource.version)}` : ''} · ${e(resource.sourceLabel || '来源待接入')}</small></div><span>${resource.status === 'installed' ? '已安装，复用' : formatResourceBytes(resource.downloadBytes)}</span></div>`).join('')}</div>
         <dl class="installation-totals"><div><dt>本次下载</dt><dd>${formatResourceBytes(plan.downloadBytes)}</dd></div><div><dt>新增占用</dt><dd>${formatResourceBytes(plan.installedBytes)}</dd></div><div class="installation-location"><dt>安装位置</dt><dd>${e(plan.directory)}</dd></div></dl>
@@ -160,9 +151,7 @@ export function mountInstallation(root, ctx, moduleId, {getPackage}={}) {
     if (button.disabled) return;
     button.disabled = true;
     try {
-      const result = plan.importedPackage
-        ? await ctx.api(`/api/modules/${encodeURIComponent(moduleId)}/package`,{method:'POST',body:{package:plan.importedPackage,planId:plan.planId}})
-        : await api('/install','POST',{planId:plan.planId,optionalIds:plan.optionalIds});
+      const result = await api('/install','POST',{planId:plan.planId,optionalIds:plan.optionalIds});
       if (!live()) return;
       state.task = result.task; closeDialog(); renderTask(); updateSummary(); await refreshTask();
     } catch(error) {

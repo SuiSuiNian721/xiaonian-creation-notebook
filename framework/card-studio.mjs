@@ -77,18 +77,14 @@ export class CardStudio {
   #closing = null;
   #requests = new Set();
   #upstream = '';
-  #profileSnapshot = '';
-  #profileSync = Promise.resolve();
 
-  constructor({ dataDir, onOpenArtifacts, codexCli = findCodexCli(), sharedConfig, userProfile, publicPrefix='/card-studio' } = {}) {
+  constructor({ dataDir, onOpenArtifacts, codexCli = findCodexCli(), sharedConfig } = {}) {
     if (typeof dataDir !== 'string' || !dataDir) throw new TypeError('CardStudio 需要 dataDir。');
     this.workspacePath = join(resolve(dataDir), 'card-studio');
     this.version = '';
     this.onOpenArtifacts = onOpenArtifacts;
     this.codexCli = codexCli;
     this.sharedConfig = sharedConfig;
-    this.userProfile = userProfile;
-    this.publicPrefix = publicPrefix;
   }
 
   get upstreamUrl() { return this.#upstream; }
@@ -105,7 +101,6 @@ export class CardStudio {
         if (!this.#lock) await this.#acquireLock();
         await this.#seedResources();
         await this.#launch();
-        await this.syncUserProfile();
         await this.syncSharedAI();
         return this.#info();
       } catch (error) {
@@ -117,34 +112,7 @@ export class CardStudio {
     return this.#starting;
   }
 
-  #info() { return { url: this.publicPrefix+'/', workspacePath: this.workspacePath, version: this.version }; }
-
-  syncUserProfile() {
-    this.#profileSync = this.#profileSync.catch(() => {}).then(async () => {
-      const child = this.#child;
-      if (!child?.connected) return;
-      const source = this.userProfile?.() || {};
-      const profile = Object.fromEntries(['displayName', 'avatar', 'identity', 'preferences'].map(key => [key, typeof source[key] === 'string' ? source[key] : '']));
-      const snapshot = JSON.stringify(profile);
-      if (snapshot === this.#profileSnapshot) return;
-      await new Promise((resolveSync, reject) => {
-        const requestId = randomUUID();
-        const finish = error => {
-          clearTimeout(timer); child.off('message', onMessage); child.off('exit', onExit);
-          if (error) reject(error); else resolveSync();
-        };
-        const onMessage = message => {
-          if (message?.type === 'xiaoxi-user-profile-synced' && message.requestId === requestId) finish();
-        };
-        const onExit = () => finish(new WorkbenchError(502, '角色卡服务已退出，用户资料未同步。'));
-        const timer = setTimeout(() => finish(new WorkbenchError(504, '角色卡用户资料同步超时。')), 10000);
-        child.on('message', onMessage); child.once('exit', onExit);
-        child.send({ type: 'xiaoxi-user-profile', requestId, profile }, error => { if (error) finish(error); });
-      });
-      this.#profileSnapshot = snapshot;
-    });
-    return this.#profileSync;
-  }
+  #info() { return { url: PREFIX, workspacePath: this.workspacePath, version: this.version }; }
 
   async syncSharedAI() {
     const config=this.sharedConfig?.();
@@ -209,11 +177,10 @@ export class CardStudio {
 
   async #launch() {
     this.#token = randomBytes(32).toString('hex');
-    this.#profileSnapshot = '';
     const child = spawn(process.execPath, [join(this.workspacePath, 'tools/studio.mjs')], {
       cwd: this.workspacePath, windowsHide: true,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: '0', XIAOXI_NO_OPEN: '1',
-        XIAOXI_API_TOKEN: this.#token, XIAOXI_WORKSPACE_ROOT: this.workspacePath, XIAOXI_APP_VERSION: this.version, XIAOXI_WORKBENCH: '1',
+        XIAOXI_API_TOKEN: this.#token, XIAOXI_WORKSPACE_ROOT: this.workspacePath, XIAOXI_APP_VERSION: this.version,
         CODEX_CLI_PATH: this.codexCli },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
@@ -277,7 +244,6 @@ export class CardStudio {
       if (Number(req.headers['content-length']) > MAX_BODY) throw new WorkbenchError(413, '创作区请求正文超过 40 MiB。');
       if (this.#closing) throw new WorkbenchError(503, '角色卡创作区正在关闭。');
       await this.start();
-      await this.syncUserProfile();
       if (res.destroyed || req.aborted) return;
       await this.#forward(req, res, route);
     } catch (error) { req.resume(); respondError(res, error); }
@@ -336,7 +302,7 @@ export class CardStudio {
               let html = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
               html = html.replace(/var API_TOKEN = [^;]*;/, 'var API_TOKEN = "";');
               if (this.#token && html.includes(this.#token)) throw new Error('角色卡首页令牌隔离失败。');
-              html = embedStudioHtml(html,this.publicPrefix);
+              html = embedStudioHtml(html);
               delete responseHeaders['content-length']; delete responseHeaders['content-encoding'];
               responseHeaders['content-security-policy'] = contentPolicy(html);
               responseHeaders['cache-control'] = 'no-store';
