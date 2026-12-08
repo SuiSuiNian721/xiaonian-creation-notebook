@@ -1,7 +1,6 @@
 // 独立浏览器控制器，由 studio 序列化；只展示本机生成器实际返回的文件。
 export function attachArtifactAccess(options) {
   var buildButton = options.buildButton;
-  var exportButton = options.exportButton;
   var viewButton = document.createElement('button');
   viewButton.id = 'btn-artifacts'; viewButton.textContent = '查看成品';
   viewButton.title = '查看当前内容已生成的文件，下载或打开所在文件夹';
@@ -100,54 +99,27 @@ export function attachArtifactAccess(options) {
     overlay.appendChild(panel); document.body.appendChild(overlay); close.focus();
     return true;
   }
-  function busy(value) {
-    buildButton.disabled = value; viewButton.disabled = value;
-    if (exportButton) exportButton.disabled = value;
-    if (options.viewButton) options.viewButton.disabled = value;
-  }
-  function failure(error) {
-    options.log(error.message, 'err');
-    // 错误需要在操作位置可见，不能仅藏在页脚日志里。
-    var panel = document.getElementById('artifact-error');
-    if (!panel) {
-      panel = document.createElement('div'); panel.id = 'artifact-error'; panel.className = 'chat-action-overlay';
-      panel.setAttribute('role', 'alertdialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', '导出失败');
-      var inner = document.createElement('div'); inner.className = 'chat-action-panel';
-      var text = document.createElement('p'); text.textContent = error.message; text.style.whiteSpace = 'pre-wrap';
-      var close = document.createElement('button'); close.textContent = '关闭';
-      close.onclick = function () { panel.remove(); focus(exportButton || buildButton); };
-      panel.onkeydown = function (event) { if (event.key === 'Escape') close.click(); if (event.key === 'Tab') { event.preventDefault(); close.focus(); } };
-      inner.appendChild(text); inner.appendChild(close); panel.appendChild(inner); document.body.appendChild(panel); close.focus();
-    }
-  }
   viewButton.onclick = async function () {
     var scope = options.scope();
-    var returnFocus = document.activeElement;
-    if (loading || building) return;
-    if (!scope.name) { failure(new Error('请先打开一张角色卡。')); return; }
-    loading = true; busy(true);
+    if (!scope.name || loading || building) return;
+    loading = true; viewButton.disabled = true; buildButton.disabled = true;
     try {
       var result = await options.api('GET', '/api/artifacts/' + encodeURIComponent(scope.name) + '?targetType=' + scope.targetType);
-      if (current(scope)) show(result, returnFocus);
-    } catch (error) { failure(new Error('查看成品失败：' + error.message)); }
-    finally { loading = false; busy(false); }
+      if (current(scope)) show(result, viewButton);
+    } catch (error) { options.log('查看成品失败：' + error.message, 'err'); }
+    finally { loading = false; viewButton.disabled = false; buildButton.disabled = false; }
   };
   buildButton.onclick = async function () {
     var scope = options.scope();
-    var returnFocus = document.activeElement;
-    if (building || loading) return;
-    if (!scope.name) { failure(new Error('请先打开一张角色卡。')); return; }
-    building = true; busy(true); buildButton.textContent = '正在生成…';
-    if (exportButton) exportButton.textContent = '正在导出…';
+    if (!scope.name || building || loading) return;
+    building = true; buildButton.disabled = true; viewButton.disabled = true; buildButton.textContent = '正在生成…';
     try {
       var result = await options.api('POST', scope.buildUrl + encodeURIComponent(scope.name));
       options.log(scope.name + ' 的成品已生成：' + result.out, 'okc');
       if (current(scope)) {
-        if (show(result.artifacts, returnFocus)) options.refresh(scope.name);
+        if (show(result.artifacts, buildButton)) options.refresh(scope.name);
       }
-    } catch (error) { failure(new Error('导出失败：' + error.message)); }
-    finally { building = false; busy(false); buildButton.textContent = '生成成品'; if (exportButton) exportButton.textContent = '导出角色卡'; }
+    } catch (error) { options.log('生成成品失败：' + error.message, 'err'); }
+    finally { building = false; buildButton.disabled = false; viewButton.disabled = false; buildButton.textContent = '生成成品'; }
   };
-  if (exportButton) exportButton.onclick = function () { buildButton.onclick(); };
-  if (options.viewButton) options.viewButton.onclick = function () { viewButton.onclick(); };
 }

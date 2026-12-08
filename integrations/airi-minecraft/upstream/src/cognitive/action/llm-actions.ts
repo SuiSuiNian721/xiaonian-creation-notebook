@@ -342,37 +342,8 @@ export const actionsList: Action[] = [
     },
   },
   {
-    name: 'placeBlockAt',
-    description: 'Place one block of the exact type at integer world coordinates (x, y, z). Use this for precise building, calling it for each target. Automatically equips and approaches the target. Requires an empty target and adjacent support; never replaces occupied blocks. Confirms the actual resulting block. Do not use botCall("placeBlock") with query snapshots.',
-    execution: 'async',
-    followControl: 'detach',
-    schema: z.object({
-      type: z.string().describe('Exact Minecraft block name, for example oak_planks.'),
-      x: z.number().int().describe('Target block x coordinate.'),
-      y: z.number().int().describe('Target block y coordinate.'),
-      z: z.number().int().describe('Target block z coordinate.'),
-    }),
-    perform: mineflayer => async (type: string, x: number, y: number, z: number) => {
-      if (!mineflayer.bot.registry.blocksByName[type])
-        throw new ActionError('PLACEMENT_FAILED', `Unknown block type: ${type}`, { type })
-      const position = new Vec3(x, y, z)
-      const target = mineflayer.bot.blockAt(position)
-      if (target?.name === type)
-        return `${type} already at (${x}, ${y}, ${z})`
-      if (!target)
-        throw new ActionError('TARGET_NOT_FOUND', `Target chunk is not loaded at (${x}, ${y}, ${z})`, { position })
-      if (!['air', 'cave_air', 'void_air'].includes(target.name))
-        throw new ActionError('PLACEMENT_FAILED', `Target occupied by ${target.name} at (${x}, ${y}, ${z})`, { position })
-      await placeBlock(mineflayer, type, x, y, z, 'bottom', false)
-      const actual = mineflayer.bot.blockAt(position)
-      if (actual?.name !== type)
-        throw new ActionError('PLACEMENT_FAILED', `Could not confirm placement: expected ${type} at (${x}, ${y}, ${z}), got ${actual?.name ?? 'unloaded'}`, { position, type })
-      return `Placed [${type}] at (${x}, ${y}, ${z})`
-    },
-  },
-  {
     name: 'placeHere',
-    description: 'Place a given block in the current location. Only use for single blocks/torches. Use placeBlockAt for building at specific coordinates.',
+    description: 'Place a given block in the current location. Do NOT use to build structures, only use for single blocks/torches.',
     execution: 'async',
     schema: z.object({
       type: z.string().describe('The block type to place.'),

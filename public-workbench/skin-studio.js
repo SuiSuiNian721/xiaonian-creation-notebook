@@ -1,9 +1,5 @@
 import {escape as e,icon,moduleIcon,help,eventList} from './components.js';
 import {createSkinPreview} from './skin-preview.js';
-import {mountEnvironmentDiscovery} from './environment-view.js';
-import {mountModulePathPickers} from './path-picker.js';
-import {openCharacterResources,resourceFile,saveCharacterResource} from './character-resources-ui.js';
-import {mountResourcePreparation,preparationFor,choosePreparedField,pythonInstallCommand} from './resource-preparation.js';
 
 const API='/api/modules/mc-skin/';
 const ACTIVE=new Set(['queued','designing','rendering']);
@@ -15,7 +11,6 @@ export function mount(root,ctx){
   const draft=ctx.ui.mcSkin??={name:'',instruction:'',model:'slim',eyeTemplate:'eye_A',references:[],source:null,parentId:null,selectedJobId:null};
   const module=()=>ctx.state.modules.find(item=>item.id==='mc-skin');
   let data={runtime:{available:false},jobs:[],templates:[]},timer=null,refreshing=false,refreshPending=false,submitting=false,tab='create',configGeneration=0,checkConfig=()=>{};
-  let configController;
   const uploads=()=>draft.pendingUploads||0;
   const changeUploads=delta=>{draft.pendingUploads=Math.max(0,uploads()+delta);window.dispatchEvent(new Event('mc-skin-draft-updated'));};
   const changeSource=()=>{draft.sourceRevision=(draft.sourceRevision||0)+1;};
@@ -34,11 +29,8 @@ export function mount(root,ctx){
         </form><div class="skin-environment"><span id="skin-runtime-status">正在检查环境…</span><div><button type="button" class="text-link" id="skin-check-runtime">检查环境</button><button type="button" class="text-link" id="skin-ai-settings">AI 设置 ${icon('settings')}</button></div></div><p id="skin-runtime-error" class="form-feedback error" hidden></p>
       </section><section class="skin-result"><div id="skin-preview" class="skin-preview-panel panel glass"></div><section class="skin-history-panel"><div class="section-heading"><h2>作品版本</h2><button class="text-link" type="button" id="skin-refresh">刷新 ${icon('activity')}</button></div><div id="skin-history" class="skin-history"><p class="quiet-empty">暂无作品</p></div></section></section></div></section>
     <section id="skin-config-panel" role="tabpanel" aria-labelledby="tab-config" hidden></section><section id="skin-records-panel" role="tabpanel" aria-labelledby="tab-records" hidden></section>`;
-  find('#skin-check-runtime').insertAdjacentHTML('afterend','<button type="button" class="text-link" id="skin-prepare-runtime" hidden>准备制作环境</button>');
   const feedback=(message,error=false)=>{find('#skin-feedback').textContent=message;find('#skin-feedback').className=`form-feedback${error?' error':''}`;};
-  const preview=createSkinPreview(find('#skin-preview'),{signal:ctx.signal,notify:message=>feedback(message,true),onSaveResource:job=>void saveCharacterResource(ctx,{url:job.files['skin.png'],name:job.name+'.png',kind:'skin',mime:'image/png'}),onContinue:job=>{remember();changeSource();draft.parentId=job.id;draft.source=null;draft.name=job.name;draft.model=job.model;draft.eyeTemplate=null;draft.instruction='';restore();drawStatus();find('#skin-instruction').focus();},onApprove:async job=>{await api('jobs/'+job.id+'/approve',{});await refreshState();}});
-  const resources=document.createElement('button');resources.type='button';resources.className='button';resources.textContent='从角色资料选择';resources.dataset.skinLibrary='';
-  resources.onclick=()=>void openCharacterResources(ctx,{accept:['image','skin'],onPick:async resource=>{if(resource.kind==='skin')changeSource();await uploadFiles([await resourceFile(resource)],resource.kind==='skin'?'skin':'reference');}});find('.skin-upload-actions').append(resources);
+  const preview=createSkinPreview(find('#skin-preview'),{signal:ctx.signal,notify:message=>feedback(message,true),onContinue:job=>{remember();changeSource();draft.parentId=job.id;draft.source=null;draft.name=job.name;draft.model=job.model;draft.eyeTemplate=null;draft.instruction='';restore();drawStatus();find('#skin-instruction').focus();},onApprove:async job=>{await api('jobs/'+job.id+'/approve',{});await refreshState();}});
   function remember(){draft.name=find('#skin-name').value;draft.instruction=find('#skin-instruction').value;draft.model=find('#skin-model').value;draft.eyeTemplate=find('#skin-eyes').value==='keep'?null:find('#skin-eyes').value;}
   function restore(){find('#skin-name').value=draft.name;find('#skin-instruction').value=draft.instruction;find('#skin-model').value=draft.model;drawSources();}
   function drawSources(){
@@ -53,15 +45,13 @@ export function mount(root,ctx){
   const activeJob=()=>data.jobs.find(job=>ACTIVE.has(job.status));
   function drawStatus(){
     const active=activeJob();find('#skin-generate').disabled=submitting||!!active||uploads()>0||!data.runtime.available;find('#skin-generate').innerHTML=active?`${icon('clock')}${names[active.status]}`:`${draft.parentId?'生成新版本':'制作皮肤'} ${icon('arrow')}`;find('#skin-cancel').hidden=!active;
-    const missing=data.runtime.missingComponents?.map(component=>component.name).join('、');
-    find('#skin-prepare-runtime').hidden=!!data.runtime.available;
-    find('#skin-runtime-status').textContent=data.runtime.available?'MC 皮肤工具已就绪':missing?'缺少 '+missing:'MC 皮肤工具检查未通过';find('#skin-runtime-status').className=data.runtime.available?'skin-runtime-ready':'';find('#skin-runtime-error').hidden=data.runtime.available;find('#skin-runtime-error').textContent=data.runtime.error||'';
+    find('#skin-runtime-status').textContent=data.runtime.available?'像素工具已就绪':'Python 未就绪';find('#skin-runtime-status').className=data.runtime.available?'skin-runtime-ready':'';find('#skin-runtime-error').hidden=data.runtime.available;find('#skin-runtime-error').textContent=data.runtime.error||'';
   }
   function drawHistory(){
     const history=find('#skin-history');history.innerHTML=data.jobs.length?data.jobs.map(job=>`<button type="button" class="skin-history-item${job.id===draft.selectedJobId?' selected':''}" data-skin-job="${e(job.id)}" aria-pressed="${job.id===draft.selectedJobId}"><span>${icon(job.status==='completed'?'check':ACTIVE.has(job.status)?'clock':'info')}<strong>${e(job.name)}</strong><small>v${e(job.version)}</small></span><span class="${job.status==='failed'?'skin-error-text':''}">${e(job.approved?'已确认':names[job.status]||job.status)}</span></button>`).join(''):'<p class="quiet-empty">暂无作品</p>';
     history.querySelectorAll('[data-skin-job]').forEach(button=>on(button,'click',()=>{draft.selectedJobId=button.dataset.skinJob;drawHistory();drawPreview();}));
   }
-  function drawPreview(){const job=data.jobs.find(item=>item.id===draft.selectedJobId);if(job?.error)feedback(job.error,true);else if(job?.status==='completed')feedback(job.warning||'');void preview.show(job,job?null:draft.source);}
+  function drawPreview(){const job=data.jobs.find(item=>item.id===draft.selectedJobId);if(job?.error)feedback(job.error,true);else if(job?.status==='completed')feedback('');void preview.show(job,job?null:draft.source);}
   async function refreshState(){
     if(ctx.signal.aborted)return;if(refreshing){refreshPending=true;return;}refreshing=true;
     try{const next=await api('state');if(ctx.signal.aborted)return;data=next;if(!draft.selectedJobId&&!draft.source&&data.jobs.length)draft.selectedJobId=data.jobs[0].id;drawSources();drawStatus();drawHistory();drawPreview();if(tab==='records')drawRecords();}
@@ -75,23 +65,14 @@ export function mount(root,ctx){
   }
   function drawRecords(){find('#skin-records-panel').innerHTML=`<div class="panel glass"><h2>运行记录</h2>${eventList(ctx.state.events.filter(item=>item.moduleId==='mc-skin'),ctx.state.modules)}</div>`;}
   function drawConfig(){
-    configController?.abort();configController=new AbortController();
     const generation=++configGeneration;const settings=module().settings,key='module:mc-skin';let saved=module().config;const values=ctx.drafts.read(key,saved);
     find('#skin-config-panel').innerHTML=`<div class="configuration-layout"><section class="panel glass"><div class="panel-heading"><h2>制作环境</h2>${help('Skill、眼型模板和预览组件随工作台提供。需要 Python 3.10+ 与 Pillow。作品目录可选，留空使用工作台数据目录。AI 连接在工作台设置中共用。','皮肤制作环境说明')}</div><form id="module-config-form">${settings.map(field=>`<div class="field"><div class="field-label"><label for="config-${e(field.key)}">${e(field.label)}</label>${help(field.help,field.label+'说明')}</div><input id="config-${e(field.key)}" name="${e(field.key)}" data-setting="${e(field.key)}" value="${e(values[field.key]||'')}" placeholder="${e(field.placeholder)}" maxlength="2048" autocomplete="off"></div>`).join('')}<div class="form-actions"><p id="config-feedback" class="form-feedback" role="status"></p><button class="button" type="button" id="check-paths">检查路径</button><button class="button primary" type="submit" id="save-module-config">保存配置</button></div></form><div id="skin-path-results"></div></section></div>`;
     const form=find('#module-config-form');const importRow=document.createElement('div');importRow.className='skin-config-import';importRow.innerHTML=`<label for="config-skin-model">皮肤模型<select id="config-skin-model"><option value="slim">Slim · 细手臂</option><option value="classic">Classic · 标准手臂</option></select></label><button class="button" type="button" id="skin-import-configured">导入此皮肤</button>`;find('#config-skinPath').after(importRow);find('#config-skin-model').value=draft.model;
-    mountModulePathPickers(form,ctx,'mc-skin',settings);
-    const preparationRoot=document.createElement('div');form.before(preparationRoot);
-    const preparation=mountResourcePreparation(preparationRoot,{...ctx,signal:configController.signal},{...preparationFor('mc-skin'),open:!data.runtime?.available,onTarget:field=>choosePreparedField(form,field),commandFor:()=>pythonInstallCommand(form.elements.pythonPath.value,['Pillow'])});
     const current=()=>Object.fromEntries(settings.map(field=>[field.key,form.elements[field.key].value]));const check=()=>{const dirty=settings.some(field=>(saved[field.key]||'')!==form.elements[field.key].value);find('#check-paths').disabled=dirty;find('#skin-import-configured').disabled=dirty||!saved.skinPath||uploads()>0;};
     checkConfig=check;
     on(form,'input',event=>{if(!event.target.matches('[data-setting]'))return;ctx.drafts.write(key,current());find('#config-feedback').textContent='有未保存的修改';check();});
-    const discovery=document.createElement('div');form.before(discovery);
-    mountEnvironmentDiscovery(discovery,{...ctx,signal:configController.signal},{moduleId:'mc-skin',onSelect:candidate=>{
-      if(!Object.hasOwn(candidate.values,'pythonPath'))return;
-      const input=form.elements.pythonPath;input.value=candidate.values.pythonPath;input.dispatchEvent(new Event('input',{bubbles:true}));
-    }});
     on(form,'submit',async event=>{event.preventDefault();const snapshot=current();await ctx.action(find('#save-module-config'),async()=>{try{const result=await ctx.api(API+'config',{method:'PUT',body:{values:snapshot}});saved=result.config;ctx.drafts.reconcile(key,snapshot,saved);if(ctx.signal.aborted||generation!==configGeneration)return;for(const field of settings)if(form.elements[field.key].value===snapshot[field.key])form.elements[field.key].value=saved[field.key]||'';find('#config-feedback').textContent='配置已保存';check();await ctx.refresh();await api('runtime/check',{});await refreshState();}catch(error){if(!ctx.signal.aborted&&generation===configGeneration){find('#config-feedback').textContent=error.message;find('#config-feedback').className='form-feedback error';}}});});
-    on(find('#check-paths'),'click',()=>ctx.action(find('#check-paths'),async()=>{const result=await api('check-paths',{});if(ctx.signal.aborted)return;find('#skin-path-results').innerHTML=Object.entries(result.checks).map(([field,value])=>`<p class="form-feedback${['missing','wrong-type'].includes(value.status)?' error':''}">${e(settings.find(item=>item.key===field)?.label||field)}：${e(value.message)}</p>`).join('');if(Object.values(result.checks).some(value=>['missing','wrong-type','error'].includes(value.status)))preparation.expand();}));check();
+    on(find('#check-paths'),'click',()=>ctx.action(find('#check-paths'),async()=>{const result=await api('check-paths',{});if(ctx.signal.aborted)return;find('#skin-path-results').innerHTML=Object.entries(result.checks).map(([field,value])=>`<p class="form-feedback${['missing','wrong-type'].includes(value.status)?' error':''}">${e(settings.find(item=>item.key===field)?.label||field)}：${e(value.message)}</p>`).join('');}));check();
     on(find('#skin-import-configured'),'click',async()=>{
       if(uploads())return;const revision=draft.sourceRevision||0;
       await ctx.action(find('#skin-import-configured'),async()=>{
@@ -107,7 +88,7 @@ export function mount(root,ctx){
       if(!ctx.signal.aborted&&generation===configGeneration)check();
     });
   }
-  async function selectTab(next,focus=false){if(next!=='config')configController?.abort();tab=next;for(const value of ['create','config','records'])find('#skin-'+value+'-panel').hidden=value!==next;root.querySelectorAll('[data-tab]').forEach(button=>{const active=button.dataset.tab===next;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});if(next==='config')drawConfig();if(next==='records'){await ctx.refresh();if(!ctx.signal.aborted)drawRecords();}if(next==='create')preview.resize();if(focus)find(`[data-tab="${next}"]`).focus();}
+  async function selectTab(next,focus=false){tab=next;for(const value of ['create','config','records'])find('#skin-'+value+'-panel').hidden=value!==next;root.querySelectorAll('[data-tab]').forEach(button=>{const active=button.dataset.tab===next;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});if(next==='config')drawConfig();if(next==='records'){await ctx.refresh();if(!ctx.signal.aborted)drawRecords();}if(next==='create')preview.resize();if(focus)find(`[data-tab="${next}"]`).focus();}
   root.querySelectorAll('[data-tab]').forEach(button=>{on(button,'click',()=>void selectTab(button.dataset.tab));on(button,'keydown',event=>{const tabs=['create','config','records'];let index=tabs.indexOf(tab);if(event.key==='ArrowRight')index=(index+1)%3;else if(event.key==='ArrowLeft')index=(index+2)%3;else if(event.key==='Home')index=0;else if(event.key==='End')index=2;else return;event.preventDefault();void selectTab(tabs[index],true);});});
   on(find('#skin-create-form'),'input',remember);
   on(find('#skin-create-form'),'submit',async event=>{
@@ -127,10 +108,9 @@ export function mount(root,ctx){
   for(const [id,kind]of [['skin-reference-file','reference'],['skin-source-file','skin']])on(find('#'+id),'change',event=>{const files=[...event.target.files];event.target.value='';void uploadFiles(files,kind);});
   on(find('#skin-cancel'),'click',()=>ctx.action(find('#skin-cancel'),async()=>{const job=activeJob();if(job){await api('jobs/'+job.id+'/cancel',{});await refreshState();}}));
   on(find('#skin-new'),'click',()=>{changeSource();Object.assign(draft,{name:'',instruction:'',model:'slim',eyeTemplate:'eye_A',references:[],source:null,parentId:null,selectedJobId:null,submission:null});restore();feedback('');drawStatus();drawHistory();drawPreview();find('#skin-name').focus();});
-  on(find('#skin-ai-settings'),'click',()=>find('[data-module-ai-control]')?.click());on(find('#skin-refresh'),'click',()=>void refreshState());
+  on(find('#skin-ai-settings'),'click',()=>ctx.navigate('settings'));on(find('#skin-refresh'),'click',()=>void refreshState());
   on(find('#skin-check-runtime'),'click',()=>ctx.action(find('#skin-check-runtime'),async()=>{await api('runtime/check',{});await refreshState();}));
-  on(find('#skin-prepare-runtime'),'click',()=>void selectTab('config',true));
   on(find('#remove-module'),'click',()=>ctx.action(find('#remove-module'),async()=>{await ctx.disableModule('mc-skin');ctx.navigate('home');}));
   on(window,'mc-skin-draft-updated',()=>{restore();drawStatus();drawPreview();if(tab==='config')checkConfig();});
-  ctx.signal.addEventListener('abort',()=>{remember();clearTimeout(timer);configController?.abort();},{once:true});restore();void refreshState();
+  ctx.signal.addEventListener('abort',()=>{remember();clearTimeout(timer);},{once:true});restore();void refreshState();
 }

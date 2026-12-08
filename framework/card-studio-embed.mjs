@@ -1,25 +1,18 @@
 // Keep the imported editor intact; this adapter owns the workbench URL and theme contract.
-function installWorkbenchTransport(prefix) {
-  const instancePrefix = prefix.replace(/\/card-studio$/, '');
-  const scoped = value => {
-    if (typeof value !== 'string') return value;
-    if (value.startsWith('/api/')) return prefix + value;
-    // 实例代理会为 JSON 中的动态链接加实例前缀，仍需补上角色卡子服务路径。
-    if (instancePrefix && value.startsWith(instancePrefix + '/api/')) return prefix + value.slice(instancePrefix.length);
-    return value;
-  };
+function installWorkbenchTransport() {
+  const prefix = '/card-studio';
+  const scoped = value => typeof value === 'string' && value.startsWith('/api/') ? prefix + value : value;
   const originalFetch = window.fetch.bind(window);
   window.fetch = async function (input, options) {
     const target = scoped(input);
     const response = await originalFetch(target, options);
     // Avatar URLs arrive as data, then become img.src; never rewrite card or chat content.
-    if (typeof target === 'string' && target.startsWith(prefix+'/api/chat-avatar')) {
+    if (typeof target === 'string' && /^\/card-studio\/api\/chat-avatars?(?:\/|\?|$)/.test(target)) {
       const originalJson = response.json.bind(response);
       response.json = async () => {
         const value = await originalJson();
         for (const id of Object.keys(value)) {
           if (value[id]?.url?.startsWith('/api/chat-avatar/')) value[id].url = scoped(value[id].url);
-          else if (instancePrefix && value[id]?.url?.startsWith(instancePrefix+'/api/chat-avatar/')) value[id].url = scoped(value[id].url.slice(instancePrefix.length));
         }
         return value;
       };
@@ -33,28 +26,9 @@ function installWorkbenchTransport(prefix) {
 }
 
 function connectWorkbench() {
+  window.openLlmCfg = () => { window.parent.location.hash='/settings'; };
+  document.addEventListener('click',event=>{if(event.target.closest('#btn-chat-settings,#btn-workspace-settings')){event.preventDefault();event.stopImmediatePropagation();window.parent.location.hash='/settings';}},true);
   const parentDocument = window.parent.document;
-  window.__workbenchSaveUserAvatar = async function (body) {
-    const avatar = body.reset ? '' : 'data:' + body.mimeType + ';base64,' + body.base64;
-    const response = await window.parent.fetch('/api/user-profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ avatar }) });
-    const value = await response.json();
-    if (!response.ok) throw new Error(value.error || '用户头像保存失败');
-    window.parent.dispatchEvent(new window.parent.CustomEvent('workbench:user-profile-changed', { detail: value.profile }));
-    return api('GET', '/api/chat-avatars');
-  };
-  const refreshUserProfile = () => {
-    api('GET', '/api/chat-avatars').then(mapping => { chatAvatars = mapping; window.__refreshChatAvatars?.(); })
-      .catch(error => log('用户头像刷新失败：' + error.message, 'warn'));
-  };
-  window.parent.addEventListener('workbench:user-profile-changed', refreshUserProfile);
-  window.addEventListener('pagehide', () => window.parent.removeEventListener('workbench:user-profile-changed', refreshUserProfile), { once: true });
-  document.addEventListener('keydown',event=>{
-    if(window.parent.__workbenchHelpKey?.(event))return;
-    window.parent.__workbenchImmersionKey?.(event);
-  },true);
-  const openAI=()=>parentDocument.querySelector('[data-module-ai-control="cards"]')?.click();
-  window.openLlmCfg = openAI;
-  document.addEventListener('click',event=>{if(event.target.closest('#btn-chat-settings,#btn-workspace-settings')){event.preventDefault();event.stopImmediatePropagation();openAI();}},true);
   const syncTheme = () => {
     const dark = parentDocument.documentElement.dataset.theme === 'dark';
     document.documentElement.classList.toggle('dark', dark);
@@ -79,7 +53,7 @@ function connectWorkbench() {
   window.__workbenchSettings = () => el('btn-workspace-settings').click();
   window.__workbenchRevealDialog = () => window.frameElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   window.__workbenchReady = () => draftPersistence.hydrated;
-  const reportSelection = () => window.parent.dispatchEvent(new window.parent.CustomEvent('card-studio-selection',{detail:{name:state.name || '',frame:window.frameElement}}));
+  const reportSelection = () => window.parent.dispatchEvent(new window.parent.CustomEvent('card-studio-selection',{detail:{name:state.name || ''}}));
   new MutationObserver(reportSelection).observe(el('status'),{childList:true,characterData:true,subtree:true});
   reportSelection();
 }
@@ -102,10 +76,10 @@ const embedStyles = `
   }
 `;
 
-export function embedStudioHtml(html,prefix='/card-studio') {
+export function embedStudioHtml(html) {
   if (typeof html !== 'string' || !html.includes('</head>') || !html.includes('</body>')) throw new Error('角色卡编辑器页面格式不兼容。');
   const page = html.replace(/var API_TOKEN = [^;]+;/, 'var API_TOKEN = "";')
-    .replaceAll("'/api/", "'"+prefix+"/api/").replaceAll('"/api/', '"'+prefix+'/api/');
-  return page.replace('</head>', `<style>${embedStyles}</style><script>(${installWorkbenchTransport.toString()})(${JSON.stringify(prefix)});</script></head>`)
+    .replaceAll("'/api/", "'/card-studio/api/").replaceAll('"/api/', '"/card-studio/api/');
+  return page.replace('</head>', `<style>${embedStyles}</style><script>(${installWorkbenchTransport.toString()})();</script></head>`)
     .replace('</body>', `<script>(${connectWorkbench.toString()})();</script></body>`).replace(/\r\n?/g, '\n');
 }

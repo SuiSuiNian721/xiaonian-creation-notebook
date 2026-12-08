@@ -1,38 +1,18 @@
-require('./process-stdio.cjs').installStdioGuards();
-const { app, BrowserWindow, Menu, dialog, shell,ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
-const { ProcessLogWindows } = require('./process-log-window.cjs');
-const {handleResourceWindowOpen,isWorkbenchClipboardWrite}=require('./external-resources.cjs');
-const {createPathDialogs}=require('./path-picker.cjs');
-const {installWorkbenchDownloads}=require('./downloads.cjs');
-const {CompanionHost}=require('./companion-host.cjs');
-const {WorkbenchImmersion}=require('./workbench-immersion.cjs');
 
 const root = path.resolve(__dirname, '..');
-const qaSuite = process.env.AI_FUTURE_WORKBENCH_QA_SUITE;
-if(qaSuite==='companion'){
-  app.whenReady().then(()=>import(pathToFileURL(path.join(root,'tools/qa-companion.mjs')).href)).catch(error=>{console.error(error);app.exit(1);});
-  return;
-}
-if (['drawing','drawing-manager','launcher-split','process-log'].includes(qaSuite)) {
-  import(pathToFileURL(path.join(root,'tools',`qa-${qaSuite}.mjs`)).href).catch(error => { console.error(error); app.exit(1); });
-  return;
-}
 const qa = process.env.AI_FUTURE_WORKBENCH_QA === '1';
 const qaDir = process.env.AI_FUTURE_WORKBENCH_QA_DIR || path.join(root,'qa',`workbench-${Date.now()}`);
 const isolatedProfile = process.env.AI_FUTURE_WORKBENCH_PROFILE_DIR;
-app.setName('小念的创作笔记');
+app.setName('AI未来 工作台');
 app.setPath('userData', qa ? path.join(qaDir,'profile') : isolatedProfile ? path.resolve(isolatedProfile) : path.join(app.getPath('appData'),'AI-Future-Workbench'));
 if (!qa && !app.requestSingleInstanceLock()) { app.quit(); return; }
 if (qa) { app.commandLine.appendSwitch('disable-background-timer-throttling'); app.commandLine.appendSwitch('disable-renderer-backgrounding'); }
 let window;
-const pathDialogs=createPathDialogs({dialog,getWindow:()=>window});
 let runtime;
-let logWindows;
-let companionHost;
-let immersion;
 let closing = false;
 let exitPending = false;
 let reloadPending = false;
@@ -58,7 +38,6 @@ async function quitWithDrafts() {
       qaWrite('lifecycle-result.json',{ok:true,nativeWindowClose:true,pendingDraftPersisted:true,at:new Date().toISOString()});
     }
     closing=true;
-    logWindows?.closeAll();
     if(runtime) await runtime.close();
     runtime=undefined; app.quit();
   } catch(error) {
@@ -84,37 +63,24 @@ function qaWrite(name,value) {
 app.whenReady().then(async () => {
   app.setAppUserModelId('ai.future.workbench');
   const { createWorkbench } = await import(pathToFileURL(path.join(root,'framework/server.mjs')).href);
-  logWindows = new ProcessLogWindows({BrowserWindow, getBaseURL:() => runtime.url});
-  const createCompanionHost=instanceId=>{
-    const host=new CompanionHost({instanceId,getWindow:()=>window,qa,
-      onContents:(contents,view)=>immersion?.attach(contents,{moduleId:'companion',isEligibleSource:()=>!host.disposed&&view.embedded&&host.activeWindow===view&&host.area.visible}),
-      onError:error=>{fs.appendFileSync(path.join(app.getPath('userData'),'companion-errors.log'),String(error)+'\n','utf8');},
-    });
-    return host;
-  };
-  companionHost=createCompanionHost(null);
   runtime = await createWorkbench({
     dataDir:qa ? path.join(qaDir,'data') : path.join(app.getPath('userData'),'data'),port:0,
-    drawingOptions:{downloadsDirectory:app.getPath('downloads')},
-    companionOptions:{host:companionHost},
-    instanceOptionsFactory:async({instanceId,moduleId})=>moduleId==='companion'?{companionOptions:{host:createCompanionHost(instanceId)}}:{},
     openArtifactDirectory:async directory => {const error=await shell.openPath(directory);if(error)throw new Error(error);},
     openComfyUI:async url => {const target=new URL(url);if(!['http:','https:'].includes(target.protocol)||target.username||target.password)throw new Error('ComfyUI 地址无效。');await shell.openExternal(target.href);},
     openMinecraftAuth:async () => {await shell.openExternal('https://www.microsoft.com/link');},
-    openProcessLog:source => {logWindows.open(source);},
-    chooseDirectory:pathDialogs.chooseDirectory,
-    choosePath:pathDialogs.choosePath,
+    chooseDirectory:async ({defaultPath}) => {
+      if (!window || window.isDestroyed()) return null;
+      const result = await dialog.showOpenDialog(window, {title:'选择安装文件夹',buttonLabel:'选择此文件夹',defaultPath,properties:['openDirectory','createDirectory']});
+      return result.canceled ? null : result.filePaths[0] ?? null;
+    },
   });
   window = new BrowserWindow({
-    width:1420,height:960,minWidth:780,minHeight:640,show:!qa,title:'小念的创作笔记',icon:path.join(root,'public-workbench/app.ico'),backgroundColor:'#f3eaf3',autoHideMenuBar:true,
-    webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,preload:path.join(__dirname,'workbench-preload.cjs'),backgroundThrottling:!qa,offscreen:qa,autoplayPolicy:'user-gesture-required'},
+    width:1420,height:960,minWidth:780,minHeight:640,show:!qa,title:'AI-未来 · 角色创作工作台',backgroundColor:'#f3eaf3',autoHideMenuBar:true,
+    webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:!qa,offscreen:qa,autoplayPolicy:'user-gesture-required'},
   });
-  const releaseDownloads=installWorkbenchDownloads({session:window.webContents.session,getBaseURL:()=>runtime.url,getDownloadsPath:()=>app.getPath('downloads')});
-  app.once('will-quit',releaseDownloads);
-  immersion=new WorkbenchImmersion({getWindow:()=>window,ipcMain});immersion.attach(window.webContents);
-  window.webContents.setWindowOpenHandler(details => handleResourceWindowOpen(details,{baseURL:runtime.url,openExternal:url=>shell.openExternal(url),openLog:target=>logWindows.open(target),onError:error=>dialog.showErrorBox('无法打开资源页面',error.message)}));
+  window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   window.webContents.on('will-navigate',(event,target) => { if(new URL(target).origin !== new URL(runtime.url).origin) event.preventDefault(); });
-  window.webContents.session.setPermissionRequestHandler((contents,permission,callback) => callback(!!contents && !contents.isDestroyed() && isWorkbenchClipboardWrite(runtime.url,contents.getURL(),permission)));
+  window.webContents.session.setPermissionRequestHandler((_contents,_permission,callback) => callback(false));
   window.webContents.on('before-input-event',(event,input)=>{
     if(input.type==='keyDown' && (input.key==='F5' || (input.control && input.key.toLowerCase()==='r'))) {event.preventDefault();void reloadWithDrafts();}
   });
@@ -125,27 +91,22 @@ app.whenReady().then(async () => {
     {label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]},
     {label:'查看',submenu:[{label:'重新加载',accelerator:'CmdOrCtrl+R',click:reloadWithDrafts},{role:'resetZoom',label:'实际大小'},{role:'zoomIn',label:'放大'},{role:'zoomOut',label:'缩小'}]},
   ]));
-  const initialRoute=!qa&&process.env.AI_FUTURE_WORKBENCH_INITIAL_ROUTE==='companion'?'#/module/companion':'';
-  await window.loadURL(runtime.url+initialRoute);
+  await window.loadURL(runtime.url);
   if (qa) {
     const { runQa } = await import(pathToFileURL(path.join(root,'tools/qa-workbench.mjs')).href);
     await runQa({window,runtime,qaDir,dialog});
     qaWrite('complete.json',{ok:true,at:new Date().toISOString()});
     qaCloseDraft='窗口关闭前的新输入 '+Date.now();
-    const closeReadiness=await window.webContents.executeJavaScript(`(async()=>{
+    await window.webContents.executeJavaScript(`(async()=>{
       const wait=async predicate=>{const end=Date.now()+20000;while(!predicate()){if(Date.now()>end)throw new Error('关闭验证页面载入超时');await new Promise(resolve=>setTimeout(resolve,50));}};
       location.hash='/module/cards';
       await wait(()=>!document.querySelector('#cards-content').hidden&&Boolean(document.querySelector('[data-edit-card]')));
       document.querySelector('[data-edit-card]').click();
       await wait(()=>Boolean(document.querySelector('#card-studio-frame')?.contentWindow?.document.querySelector('#chat-input'))&&!document.querySelector('#card-editor').hidden);
       const frame=document.querySelector('#card-studio-frame').contentWindow;
-      const inputInitiallyDisabled=frame.document.querySelector('#chat-input').disabled;
-      await wait(()=>frame.document.querySelector('#chat-input')?.disabled===false);
       frame.document.querySelector('#chat-input').value=${JSON.stringify(qaCloseDraft)};
       frame.document.querySelector('#chat-input').dispatchEvent(new frame.Event('input',{bubbles:true}));
-      return {inputInitiallyDisabled,inputEnabledBeforeTyping:!frame.document.querySelector('#chat-input').disabled};
     })()`);
-    qaWrite('lifecycle-readiness.json',closeReadiness);
     window.close();
   } else {
     showWindow();
@@ -155,7 +116,7 @@ app.whenReady().then(async () => {
   if(qa) qaWrite('error.txt',error.stack || String(error));
   else {
     try { fs.mkdirSync(app.getPath('userData'),{recursive:true}); fs.writeFileSync(path.join(app.getPath('userData'),'startup-error.log'),error.stack || String(error),'utf8'); } catch {}
-    dialog.showErrorBox('小念的创作笔记无法启动',`${error.message}\n\n启动记录保存在应用数据目录的 startup-error.log。`);
+    dialog.showErrorBox('AI-未来 工作台无法启动',`${error.message}\n\n启动记录保存在应用数据目录的 startup-error.log。`);
   }
   app.exit(1);
 });

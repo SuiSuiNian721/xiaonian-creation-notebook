@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readUserProfile, userProfileText } from './user-profile.mjs';
+import { readUserProfile } from './user-profile.mjs';
 import { safeName } from './card.mjs';
 import { personaById, readPersonaPrompt } from './personas.mjs';
 import { chatContextHistory, readChatVersionSelection } from './chat-retries.mjs';
@@ -340,7 +340,6 @@ function personaPrompt(root, cardName, userText, module = '', full = true, allow
   if (incremental) return [
     '继续当前卡片、当前对话。程序已核对有效历史、当前模块和正文，先前资料仍有效；本轮只追加新消息，不需要重新读取已完整提供且没有变化的资料。',
     '本轮文件权限为只读。此前轮次的写入确认、写入令牌和原文查询命令均不适用于本轮；不得沿用旧授权或声称本轮已写入。',
-    userProfileText(profile),
     conversationPrompt(root, cardName, conversationId, module, ''),
     writeIntent ? writeIntentPrompt(writeIntent.token) : '如本轮要求写入，先展示并登记完整待确认稿，提示用户针对该稿确认；普通交流直接继续。',
     userAt ? '本轮原文查询只能使用以下命令的卡片、对话和时间范围，替代先前轮次命令；可追加 --query 或 --message 等只读分页参数：\n' + historyCommand : '',
@@ -349,7 +348,6 @@ function personaPrompt(root, cardName, userText, module = '', full = true, allow
   return [
     '你是' + persona.name + '。按当前人设与用户交流，同时承担制卡研究与引导工作。使用简体中文、大白话，一次只问一两个确实需要决定的问题。',
     persona.text,
-    userProfileText(profile),
     profile.displayName ? '用户已经确认称呼，称呼用户为“' + profile.displayName + '”。' : '用户还没有确认称呼时，先自然询问该怎么称呼；如果用户不愿提供，使用“你”。',
     '当前选中的卡片是：' + cardName + '。当前工作目录是该卡片的 src。',
     buildCardContext(root, cardName, module, full),
@@ -414,7 +412,6 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
       allowWrite: task.allowWrite, personaId: task.personaId, personaName: task.personaSnapshot.name, recoveryCount: task.recoveryCount || 0,
       canStop: !!task.replyToAt && !ended && (task.phase !== 'stopping' || !!task.stopError), stopError: task.stopError || '',
       partialText: task.partialText || '', previewRevision: task.previewRevision || 0, updatedAt: task.updatedAt || task.queuedAt,
-      activityRevision: task.activityRevision || 0, lastActivityAt: task.lastActivityAt || '',
       codexUsage: task.codexUsage || null, codexThreadId: task.codexThreadId || '', codexThreadReused: !!task.codexThreadReused,
       ...(ended ? { ended: true } : {}),
     };
@@ -519,7 +516,7 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
           }
           let requestLive = true;
           const attempt = ++requestAttempt;
-          let latestUsage = null, outcome = null, nativeActivityRevision = 0;
+          let latestUsage = null, outcome = null;
           const kind = summaryOnly ? 'summary' : allowWrite ? 'write' : 'main';
           try {
             outcome = await runTurn({
@@ -536,10 +533,6 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
               },
               onProgress: (progress) => {
                 if (!requestLive || task.cancelled || !enabled || turnGeneration !== generation || !tasks.has(task.id)) return;
-                if (Number.isSafeInteger(progress.activityRevision) && progress.activityRevision > nativeActivityRevision) {
-                  nativeActivityRevision = progress.activityRevision;
-                  task.activityRevision++; task.lastActivityAt = new Date().toISOString();
-                }
                 if (recovering && progress.phase === 'starting') task.phase = 'recovering';
                 else if (summaryOnly && !['reconnecting', 'recovering', 'stopping'].includes(progress.phase)) task.phase = 'summarizing';
                 else if (typeof progress.phase === 'string') task.phase = progress.phase;
@@ -742,7 +735,7 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
         id: crypto.randomUUID(), cardName, conversationId, replyToAt: turnOptions.replyToAt || '',
         backend: 'codex', phase: 'queued', queuedAt: turnOptions.replyToAt || new Date().toISOString(),
         startedAt: '', allowWrite, personaId, personaSnapshot, cancelled: false,
-        partialText: '', previewRevision: 0, updatedAt: new Date().toISOString(), activityRevision: 0, lastActivityAt: '',
+        partialText: '', previewRevision: 0, updatedAt: new Date().toISOString(),
       };
       tasks.set(task.id, task);
       publishTask(task);

@@ -27,8 +27,6 @@
 
 模块可声明 `usesCharacterContext:false`，隐藏该模块的顶部角色选择器和概览角色侧栏。角色卡是人设创作模块，使用此声明；它不改变其他模块已经选定的角色，也不删除角色资料。
 
-`comfyui` 为环境入口，同样不绑定角色。其配置与路径检查由服务端映射到唯一的 `drawing` 配置行；前端两处使用 `module:drawing` 草稿键，保存时只提交各自显示的字段。首建 `comfyui` 行时继承此前已启用的 `drawing` 状态，之后重启不覆盖用户停用。运行/维护可由任一入口启用，工作流与生成仍只要求 `drawing`。
-
 新增模块时在注册表添加定义，在前端 `modules` 内添加自己的入口，并加入 `app.js` 中明确的模块路径映射。禁止通过导入角色卡或配置内容提供可执行模块路径。
 
 ## ModuleContext
@@ -41,8 +39,7 @@
 - `drafts.read/write/commit`：按命名空间保存会话草稿；提交只能清除与已保存快照相同的草稿。`reconcile(key, submitted, saved)` 用于配置字段规范化，仅同步提交后未继续编辑的字段。
 - `navigate`、`notify`、`action`：宿主导航、反馈和按钮忙碌状态。
 - `characters.getSelected()`、`assets.list()`：读取当前角色及资源清单。
-- `tasks.list()`：读取资源安装与绘图任务列表。
-- `ai.complete(moduleId, messages)`：使用工作台公共 Codex / OpenAI 兼容连接，模块不得自行保存另一份密钥。HTTP 为 `POST /api/ai/chat`。
+- `tasks.list()`：读取资源安装任务列表；业务任务尚未接入。
 
 配置使用 `module:<id>` 草稿键。未来角色专属业务应同时使用 `characterId`，切换角色时不得把旧请求结果写入新的角色上下文。所有异步界面更新应检查 `signal.aborted`；后台保存与界面切换分开处理。
 

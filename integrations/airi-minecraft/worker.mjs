@@ -1,8 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
 import { register } from 'tsx/esm/api';
 import { setGlobalLogLevel, LogLevel } from '@guiiai/logg';
-import { createSkinApplication } from './skin-application.mjs';
 
 register();
 setGlobalLogLevel(LogLevel.Error);
@@ -11,7 +9,6 @@ const { Mineflayer, wrapPlugin } = await import('./upstream/src/libs/mineflayer/
 const { CognitiveEngine } = await import('./upstream/src/cognitive/index.ts');
 const { config } = await import('./upstream/src/composables/config.ts');
 const { JavaScriptPlanner } = await import('./upstream/src/cognitive/conscious/js-planner.ts');
-const { default: configureConnection } = await import('minecraft-protocol/src/client/tcp_dns.js');
 
 if (process.argv.includes('--self-test')) {
   const planner = new JavaScriptPlanner();
@@ -31,28 +28,11 @@ let stopping = false;
 let initialized = false;
 let settings;
 let snapshot;
-let peerBotNames = new Set();
-let identityRequest;
-let skinApplication;
-let skinRequest;
 
 function report(type, value = {}) {
   if (process.connected) process.send({type,sessionId,...value}, () => {});
 }
 const messageOf = error => String(error?.message || error || '未知错误').slice(0,2000);
-
-function updatePeers(names) {
-  if(Array.isArray(names))peerBotNames=new Set(names.filter(name=>typeof name==='string'&&/^[A-Za-z0-9_]{1,16}$/.test(name)).map(name=>name.toLowerCase()));
-}
-
-function confirmIdentity(current) {
-  return new Promise((resolveIdentity,reject)=>{
-    const requestId=randomUUID();
-    const timer=setTimeout(()=>{if(identityRequest?.requestId===requestId)identityRequest=null;reject(new Error('工作台尚未确认 Bot 身份，请重新连接。'));},15000);
-    identityRequest={requestId,timer,resolve:resolveIdentity,reject};
-    report('identity',{requestId,username:current.username,uuid:current.session?.selectedProfile?.id || current.uuid});
-  });
-}
 
 // AIRI's cognitive bridge keeps its event contract. The workbench supplies IPC transport.
 class WorkbenchClient {
@@ -86,7 +66,6 @@ function telemetry() {
 async function start(message) {
   if(initialized) throw new Error('运行端已经初始化');
   initialized = true; sessionId = message.sessionId; settings = message.settings;
-  updatePeers(message.peerBotNames);
   config.openai = {apiKey:message.aiToken,baseUrl:message.aiBaseUrl,model:'workbench-shared',reasoningModel:'workbench-shared'};
   config.bot = {username:settings.playerName,host:settings.serverHost,port:settings.serverPort,auth:settings.authMode,
     ...(settings.gameVersion ? {version:settings.gameVersion} : {}),
@@ -94,27 +73,12 @@ async function start(message) {
     profilesFolder:message.authDirectory,
     onMsaCode:code=>report('authentication',{url:code.verification_uri || 'https://www.microsoft.com/link',code:code.user_code,message:'请用机器人的微软账号完成登录。'}),
   };
-  // minecraft-protocol resolves Microsoft profiles before invoking this connector.
-  // Reserve the real name/UUID before opening the game socket, preserving its DNS/SRV routing.
-  configureConnection(null,config.bot);
-  const connect=config.bot.connect;
-  config.bot.connect=current=>{
-    if(stopping)return;
-    // Automatic version discovery also calls this hook with an anonymous status client.
-    if(!current.username){connect(current);return;}
-    void confirmIdentity(current).then(()=>{if(!stopping)connect(current);}).catch(error=>{
-      if(!stopping)report('failure',{message:messageOf(error)});
-      void shutdown();
-    });
-  };
   config.debug = {mcp:false,server:false,viewer:false};
   const [{default:armor},{loader:autoEat},{plugin:collect},{pathfinder},{plugin:pvp},{plugin:tool}] = await Promise.all([
     import('mineflayer-armor-manager'),import('mineflayer-auto-eat'),import('mineflayer-collectblock'),
     import('mineflayer-pathfinder'),import('mineflayer-pvp'),import('mineflayer-tool'),
   ]);
-  const skinPlugin={created:current=>{skinApplication=createSkinApplication(current.bot,{onObserved:profile=>report('skin-observed',{profile})});}};
-  bot = await Mineflayer.asyncBuild({botConfig:config.bot,plugins:[skinPlugin,...[armor,autoEat,collect,pathfinder,pvp,tool].map(wrapPlugin)],reconnect:{enabled:false}});
-  if(stopping){await bot.stop();return;}
+  bot = await Mineflayer.asyncBuild({botConfig:config.bot,plugins:[armor,autoEat,collect,pathfinder,pvp,tool].map(wrapPlugin),reconnect:{enabled:false}});
   bot.bot.on('error',error=>report('failure',{message:messageOf(error)}));
   bot.bot.on('kicked',reason=>report('failure',{message:'服务器拒绝连接：'+(typeof reason==='string'?reason:JSON.stringify(reason)).slice(0,1000)}));
   bot.bot.on('end',reason=>{report('offline',{reason:String(reason||'服务器连接已关闭')});void shutdown();});
@@ -124,7 +88,6 @@ async function start(message) {
   });
   await bot.loadPlugin(CognitiveEngine({
     airiClient:client,
-    isPeerBot:username=>peerBotNames.has(username.toLowerCase()),
     onWorkbenchReady:services=>{
       brain=services.brain; executor=services.taskExecutor;
       brain.setPaused(true);
@@ -137,8 +100,7 @@ async function start(message) {
       const enteredWorld=()=>{
         if(stopping)return;
         brain.setPaused(!message.aiEnabled);
-        report('online',{username:bot.bot.username,uuid:bot.bot._client?.uuid || bot.bot._client?.session?.selectedProfile?.id,version:bot.bot.version,paused:brain.isPaused(),skinProtocol:1});
-        const profile=skinApplication.current();if(profile)report('skin-observed',{profile});
+        report('online',{username:bot.bot.username,version:bot.bot.version,paused:brain.isPaused()});
         telemetry();timer=setInterval(telemetry,2000);
       };
       if(bot.ready)enteredWorld();else bot.bot.once('spawn',enteredWorld);
@@ -170,19 +132,9 @@ async function command(message) {
   throw new Error('不支持这个游戏操作');
 }
 
-async function applySkin(message) {
-  if(stopping || !brain || !bot?.bot.entity || !skinApplication)throw new Error('机器人尚未进入世界。');
-  if(skinRequest)throw new Error('正在等待上一次皮肤应用完成。');
-  const request={id:message.requestId,controller:new AbortController()};skinRequest=request;
-  try{return await skinApplication.apply(message.reset?{reset:true}:message.texture,{signal:request.controller.signal});}
-  finally{if(skinRequest===request)skinRequest=null;}
-}
-
 async function shutdown() {
   if(stopping) return;
   stopping = true; clearInterval(timer);
-  skinRequest?.controller.abort();skinApplication?.close();
-  if(identityRequest){clearTimeout(identityRequest.timer);identityRequest.reject(new Error('连接已取消。'));identityRequest=null;}
   const emergency=setTimeout(()=>process.exit(0),5000);emergency.unref();
   try {
     if(brain) await brain.stopForWorkbench();
@@ -196,20 +148,8 @@ async function shutdown() {
 }
 process.on('message',message=>{
   if(!message || typeof message !== 'object')return;
-  if(message.type === 'init'){
-    if(initialized || stopping || typeof message.sessionId!=='string' || !message.sessionId)return;
-    void start(message).catch(error=>{console.error(error.stack||error);report('failure',{message:messageOf(error),stack:error.stack});void shutdown();});
-  }
-  else if(!initialized || message.sessionId !== sessionId)return;
-  else if(message.type === 'peers')updatePeers(message.names);
-  else if(message.type === 'identity-result'){
-    if(!identityRequest || message.requestId!==identityRequest.requestId)return;
-    const pending=identityRequest;identityRequest=null;clearTimeout(pending.timer);
-    if(message.ok)pending.resolve();else pending.reject(new Error(message.error||'这个 Bot 身份已被占用。'));
-  }
+  if(message.type === 'init')void start(message).catch(error=>{console.error(error.stack||error);report('failure',{message:messageOf(error),stack:error.stack});void shutdown();});
   else if(message.type === 'disconnect')void shutdown();
-  else if(message.type === 'skin')void applySkin(message).then(profile=>report('skin-result',{requestId:message.requestId,ok:true,profile}),error=>report('skin-result',{requestId:message.requestId,ok:false,error:messageOf(error)}));
-  else if(message.type === 'skin-cancel' && message.requestId===skinRequest?.id)skinRequest.controller.abort();
   else if(message.type === 'command')void command(message).then(()=>report('command-result',{requestId:message.requestId,ok:true}),error=>report('command-result',{requestId:message.requestId,ok:false,error:messageOf(error)}));
 });
 process.on('disconnect',()=>void shutdown());

@@ -17,16 +17,14 @@ export class MinecraftSkin {
     for(const job of this.jobs())if(ACTIVE.has(job.status)){job.status='interrupted';job.error='工作台已重启，上次制作未完成。请核对后重新制作。';this.save(job);}
   }
   row(table,id){const row=this.db.prepare(`SELECT payload FROM ${table} WHERE id=?`).get(identifier(id));return row?JSON.parse(row.payload):null;}
-  ensureOpen(){if(this.closed)throw new WorkbenchError(409,'工作台正在关闭，不能开始新的皮肤操作。');}
   jobs(){return this.db.prepare('SELECT payload FROM mc_skin_jobs ORDER BY rowid DESC').all().map(row=>JSON.parse(row.payload));}
   job(id){const job=this.row('mc_skin_jobs',id);if(!job)throw new WorkbenchError(404,'找不到这份皮肤作品。');return job;}
   uploadRecord(id){const item=this.row('mc_skin_uploads',id);if(!item)throw new WorkbenchError(404,'找不到这份参考图或原皮肤。');return item;}
   save(job){this.db.prepare('UPDATE mc_skin_jobs SET payload=? WHERE id=?').run(JSON.stringify(job),job.id);}
   event(kind,message,job,level='info'){this.store.event({moduleId:'mc-skin',characterId:job?.characterId||null,kind:'skin.'+kind,message,level});}
-  async state(){this.ensureOpen();const runtime=await this.runtime.check();this.ensureOpen();const {command,uv,templates=[],...visible}=runtime;return{runtime:visible,templates,jobs:this.jobs().slice(0,100)};}
+  async state(){const runtime=await this.runtime.check();const {command,uv,templates=[],...visible}=runtime;return{runtime:visible,templates,jobs:this.jobs().slice(0,100)};}
   async check(){await this.runtime.check(true);return this.state();}
   async upload(value){
-    this.ensureOpen();
     fields(value,['fileName','base64','kind','model']);
     const name=text(value.fileName,'文件名称',180);if(!['reference','skin'].includes(value.kind))throw new WorkbenchError(400,'请选择角色参考图或原皮肤。');
     if(!/\.(png|jpe?g|webp)$/i.test(name))throw new WorkbenchError(400,'请上传 PNG、JPEG 或 WEBP 图像。');
@@ -36,10 +34,8 @@ export class MinecraftSkin {
     if(!ext)throw new WorkbenchError(400,'文件内容不是支持的图像。');
     if(value.kind==='skin'&&(!['slim','classic'].includes(value.model)||ext!=='.png'))throw new WorkbenchError(400,'原皮肤需要 PNG 文件和明确的 Slim / Classic 模型。');
     await localSkinDirectory(join(this.directory,'uploads'),{create:true});
-    this.ensureOpen();
     const id=randomUUID(),filename=id+ext,path=join(this.directory,'uploads',filename);await writeFile(path,bytes,{flag:'wx'});
     try{
-      this.ensureOpen();
       const probe=await this.runtime.run(['probe','--source',path]);let validation;
       if(value.kind==='skin'){
         if(probe.width!==64||probe.height!==64)throw new WorkbenchError(400,'原皮肤必须是原生 64×64 PNG，不能自动缩小角色插画。');
@@ -47,13 +43,11 @@ export class MinecraftSkin {
         if(!validation?.passed)throw new WorkbenchError(400,'原皮肤的基础层、Alpha 或 UV 检查未通过，请先修正原文件。');
       }
       const item={id,name:basename(name),kind:value.kind,filename,mime:probe.mime||({'.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp'}[ext]),width:probe.width,height:probe.height,model:value.model||null,sha256:digest(bytes),url:'/api/modules/mc-skin/uploads/'+id,...(validation?{validation}:{})};
-      this.ensureOpen();
       this.db.prepare('INSERT INTO mc_skin_uploads VALUES(?,?)').run(id,JSON.stringify(item));return item;
     }catch(error){await unlink(path).catch(()=>{});throw error instanceof WorkbenchError?error:new WorkbenchError(400,error.message);}
   }
   async uploadedImage(id){const item=this.uploadRecord(id);return{...item,bytes:await readFile(join(this.directory,'uploads',item.filename))};}
   async importConfigured(value){
-    this.ensureOpen();
     fields(value,['model']);const path=this.store.module('mc-skin').config.skinPath;
     if(!path||!isAbsolute(path))throw new WorkbenchError(400,'请先保存当前皮肤文件的绝对路径。');
     await localSkinDirectory(dirname(path));const entry=await lstat(path).catch(()=>null);
@@ -61,7 +55,6 @@ export class MinecraftSkin {
     return this.upload({fileName:basename(path),kind:'skin',model:value.model,base64:(await readFile(path)).toString('base64')});
   }
   async submit(value){
-    this.ensureOpen();
     fields(value,['requestId','name','instruction','model','eyeTemplate','referenceIds','sourceId','parentId','characterId']);
     if(!isUuid(value.requestId))throw new WorkbenchError(400,'制作请求缺少有效的唯一标识。');
     const normalized={requestId:value.requestId,name:value.name,instruction:value.instruction,model:value.model,eyeTemplate:value.eyeTemplate,referenceIds:value.referenceIds||[],sourceId:value.sourceId||null,parentId:value.parentId||null,characterId:value.characterId||null};
@@ -79,12 +72,11 @@ export class MinecraftSkin {
     if(parent&&(parent.status!=='completed'||parent.model!==value.model))throw new WorkbenchError(400,'只能继续修改已完成且模型一致的皮肤版本。');
     if(!source&&!parent&&value.eyeTemplate===null)throw new WorkbenchError(400,'新皮肤需要选择一种眼型。');
     if(this.active.size)throw new WorkbenchError(409,'已有一份皮肤正在制作，请等待完成或先取消。');
-    const runtime=await this.runtime.check();this.ensureOpen();if(!runtime.available)throw new WorkbenchError(409,runtime.error);
+    const runtime=await this.runtime.check();if(!runtime.available)throw new WorkbenchError(409,runtime.error);
     const character=normalized.characterId?this.store.requireCharacter(normalized.characterId):null;
     const characterSnapshot=character?{id:character.id,name:character.name,description:character.description,revision:character.revision,updatedAt:character.updatedAt}:null;
     const outputPath=this.store.module('mc-skin').config.workspacePath;
     if(outputPath)await localSkinDirectory(resolve(outputPath),{create:false});
-    this.ensureOpen();
     const concurrent=this.db.prepare('SELECT payload FROM mc_skin_jobs WHERE request_id=?').get(value.requestId);
     if(concurrent){const job=JSON.parse(concurrent.payload);if(job.fingerprint!==fingerprint)throw new WorkbenchError(409,'这个请求已用于另一份制作要求，请重新提交。');return job;}
     if(this.active.size)throw new WorkbenchError(409,'已有一份皮肤正在制作，请等待完成或先取消。');
@@ -120,10 +112,7 @@ export class MinecraftSkin {
       const png=await readFile(join(directory,'output','skin.png'));
       if(!manifest.validation?.passed||manifest.png_readback_verified!==true||manifest.output_sha256!==digest(png))throw new Error('皮肤输出未通过校验，已保留制作记录供检查。');
       for(const file of FILES.keys()){const info=await stat(join(directory,'output',file));if(!info.isFile()||info.size>15*1024*1024)throw new Error('皮肤产物缺失或大小异常。');}
-      if(job.outputPath){
-        try{const archive=await localSkinDirectory(join(job.outputPath,'AI未来皮肤',job.id),{create:true});for(const file of FILES.keys())await copyFile(join(directory,'output',file),join(archive,file),1);job.archived=archive;}
-        catch{job.warning='皮肤已保存到工作台，但额外作品目录归档失败。可下载 PNG 和分层图，另存到作品目录。';}
-      }
+      if(job.outputPath){const archive=await localSkinDirectory(join(job.outputPath,'AI未来皮肤',job.id),{create:true});for(const file of FILES.keys())await copyFile(join(directory,'output',file),join(archive,file),1);job.archived=archive;}
       if(signal.aborted)throw new Error('皮肤制作已取消。');
       job.files=Object.fromEntries([...FILES.keys()].map(file=>[file,`/api/modules/mc-skin/files/${job.id}/${file}`]));job.validation=manifest.validation;job.status='completed';job.finishedAt=new Date().toISOString();job.summary=plan.summary||'';job.usage=result.usage||null;this.save(job);
       if(job.characterId)this.db.prepare('INSERT OR IGNORE INTO assets VALUES(?,?,?,?,?,?)').run(job.id,'skin',job.name,'mc-skin',job.characterId,`mc-skin/jobs/${job.id}/output/skin.png`);

@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workflowFields, applyWorkflowValues, validatePrompt, pythonForComfy } from '../framework/drawing-workflows.mjs';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { workflowFields, applyWorkflowValues, validatePrompt } from '../framework/drawing-workflows.mjs';
 
 const info = {
   Text: { input: { required: { text: ['STRING', { multiline: true }] } } },
@@ -29,12 +26,4 @@ test('拒绝缺失节点、断连、无输出与循环，保留准确的修复�
   assert.throws(() => validatePrompt({ ...graph, '4': { class_type: 'Missing', inputs: {} } }, info), /Missing/);
   assert.throws(() => validatePrompt({ '1': graph['1'] }, info), /输出/);
   assert.throws(() => validatePrompt({ ...graph, '3': { class_type: 'Save', inputs: { images: ['missing', 0] } } }, info), /连接/);
-});
-
-test('启动优先使用 ComfyUI 自己的虚拟环境，不被相邻整合环境覆盖',async t=>{
-  const directory=await mkdtemp(join(tmpdir(),'comfy-python-'));const core=join(directory,'ComfyUI');
-  t.after(async()=>{assert.ok(resolve(directory).startsWith(resolve(tmpdir())+sep));await rm(directory,{recursive:true,force:true});});
-  const own=join(core,'.venv/Scripts/python.exe'),adjacent=join(directory,'python/python.exe');
-  for(const file of [own,adjacent]){await mkdir(resolve(file,'..'),{recursive:true});await writeFile(file,'fixture');}
-  assert.equal(pythonForComfy(core),own);
 });

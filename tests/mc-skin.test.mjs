@@ -1,14 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createWorkbench } from '../framework/server.mjs';
-import { WorkbenchStore } from '../framework/store.mjs';
-import { MinecraftSkin } from '../framework/mc-skin.mjs';
-import { SkinRuntime } from '../framework/mc-skin-runtime.mjs';
 
 function pixelPlan(model='slim') {
   const parts = {head:[8,8,8],body:[8,4,12],rightArm:[model==='slim'?3:4,4,12],leftArm:[model==='slim'?3:4,4,12],rightLeg:[4,4,12],leftLeg:[4,4,12]};
@@ -28,35 +25,6 @@ async function fixture(t,{complete=async()=>({text:JSON.stringify(pixelPlan())})
   return {...app,directory,api,skin,enable};
 }
 const request=(extra={})=>({requestId:randomUUID(),name:'像素验收',instruction:'紫色衣装与紫瞳，制作一份像素候选。',model:'slim',eyeTemplate:'eye_A',referenceIds:[],...extra});
-
-test('额外归档目录失败仍发布已校验的本地皮肤，可下载与确认',async t=>{
-  const app=await fixture(t);await app.enable();
-  const output=join(app.directory,'external');await mkdir(output);
-  await writeFile(join(output,'AI未来皮肤'),'archive blocker','utf8');
-  await app.api('/api/modules/mc-skin/config',{values:{workspacePath:output}},'PUT');
-  const job=await finished(app,(await app.skin('jobs',request())).id);
-  assert.equal(job.status,'completed',job.error);assert.equal(job.validation.passed,true);
-  assert.match(job.warning,/归档|作品目录/);
-  assert.equal((await fetch(app.url+job.files['skin.png'])).status,200);
-  assert.equal((await app.skin('jobs/'+job.id+'/approve',{})).approved,true);
-});
-
-test('环境检查期间关闭皮肤模块不会迟到入队或启动制作',async t=>{
-  const directory=await mkdtemp(join(tmpdir(),'skin-close-race-'));const store=new WorkbenchStore(directory);
-  const skin=new MinecraftSkin({store,dataDir:directory,sharedAI:{complete:async()=>({text:'unused'})}});
-  t.after(async()=>{await skin.close();store.close();assert.ok(resolve(directory).startsWith(resolve(tmpdir())+sep));await rm(directory,{recursive:true,force:true});});
-  let release,started=0;skin.runtime.check=()=>new Promise(done=>{release=done;});skin.make=async()=>{started++;};
-  const pending=skin.submit(request());const outcome=pending.then(value=>({value}),error=>({error}));
-  await skin.close();release({available:true,templates:[]});
-  const result=await outcome;assert.equal(result.error?.status,409);assert.equal(started,0);assert.equal(skin.jobs().length,0);
-  await assert.rejects(skin.submit(request()),/关闭/);
-});
-
-test('关闭后的皮肤运行端不再返回可用缓存或启动 Python',async()=>{
-  const runtime=new SkinRuntime({directory:tmpdir()});runtime.cached={available:true,command:process.execPath};runtime.close();
-  await assert.rejects(runtime.check(),/关闭/);
-  await assert.rejects(runtime.run(['environment']),/关闭/);
-});
 async function finished(app,id) {
   for(let i=0;i<150;i++){const job=await app.skin('jobs/'+id);if(!['queued','designing','rendering'].includes(job.status))return job;await new Promise(done=>setTimeout(done,100));}
   throw new Error('皮肤任务未在测试时限完成');

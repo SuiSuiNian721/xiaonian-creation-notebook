@@ -38,11 +38,11 @@ async function fixture(t, options = {}) {
   return { ...app, root, dataDir, staticDir, api: (path, value, method) => api(app.url, path, value, method) };
 }
 
-test('工作台启动为空白资料库，十三个独立模块均关闭，能力不冒充已接入', async t => {
+test('工作台启动为空白资料库，八个独立模块均关闭，能力不冒充已接入', async t => {
   const app = await fixture(t);
   assert.deepEqual(await app.api('/api/health'), { status: 200, ok: true });
   const state = await app.api('/api/state');
-  assert.deepEqual(state.modules.map(module => module.id), ['cards', 'training', 'drawing', 'comfyui', 'voice','voice-design', 'companion','character-lite','character-full','companion-lite', 'qq', 'mc-skin', 'mc-play']);
+  assert.deepEqual(state.modules.map(module => module.id), ['cards', 'training', 'drawing', 'voice', 'companion', 'qq', 'mc-skin', 'mc-play']);
   assert.deepEqual(state.characters, []);
   assert.equal(state.selectedCharacterId, null);
   assert.deepEqual(state.preferences, { theme: 'light' });
@@ -52,8 +52,8 @@ test('工作台启动为空白资料库，十三个独立模块均关闭，能�
     assert.equal(module.enabled, false);
     assert.equal(module.lastOpenedAt, null);
     assert.deepEqual(module.checks, {});
-    assert.ok(module.capabilities.every(capability => capability.status === (['cards','drawing','training','comfyui','voice','voice-design','companion','character-lite','character-full','companion-lite','mc-skin','mc-play'].includes(module.id) ? 'available' : 'planned')));
-    for (const setting of module.settings) assert.equal(module.config[setting.key], ['drawing','comfyui'].includes(module.id) && setting.key === 'serviceUrl' ? 'http://127.0.0.1:8188' : '');
+    assert.ok(module.capabilities.every(capability => capability.status === (['cards','drawing','mc-skin','mc-play'].includes(module.id) ? 'available' : 'planned')));
+    for (const setting of module.settings) assert.equal(module.config[setting.key], '');
   }
 });
 
@@ -232,7 +232,7 @@ test('模块日志只接受已知事件，失败隔离，最多保存最近 500 
   assert.equal(events[0].message, '加载 504');
 });
 
-test('启用、打开、检查网址只准备内置规则，不连接外部服务或执行生成任务', async t => {
+test('启用、打开、检查网址不会连接外部服务或生成任务', async t => {
   const app = await fixture(t);
   let externalCalls = 0;
   const target = createServer((req, res) => { externalCalls++; res.end('{}'); });
@@ -248,12 +248,8 @@ test('启用、打开、检查网址只准备内置规则，不连接外部服�
   await app.api('/api/modules/training/enable', {});
   await app.api('/api/modules/training/open', {});
   assert.equal(externalCalls, 0);
-  assert.deepEqual((await app.api('/api/state')).tasks.map(({moduleId,status})=>({moduleId,status})),[{moduleId:'companion',status:'completed'}]);
-  const prepared=await app.api('/api/modules/companion/resources');assert.equal(prepared.prerequisitesReady,true);assert.ok(prepared.resources.every(resource=>resource.downloadBytes===0));
-  assert.ok((await readdir(app.dataDir)).every(name => /^(?:workbench|instances)\.sqlite(?:-wal|-shm)?$/.test(name) || ['mcp-connection.json','instances','instances.lock','shared-voice','resources'].includes(name)));
-  assert.deepEqual(await readdir(join(app.dataDir,'resources')),['companion']);
-  assert.deepEqual(await readdir(join(app.dataDir,'shared-voice','studio','jobs')),[],'创建声音库不执行任何推理任务');
-  assert.deepEqual(await readdir(join(app.dataDir,'instances')),[]);
+  assert.deepEqual((await app.api('/api/state')).tasks, []);
+  assert.ok((await readdir(app.dataDir)).every(name => /^workbench\.sqlite(?:-wal|-shm)?$/.test(name) || name === 'mcp-connection.json'));
 });
 
 test('只绑定回环并拒绝异源、伪造 Host、超大正文和静态目录穿越', async t => {

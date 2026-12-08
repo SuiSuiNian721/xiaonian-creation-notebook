@@ -20,7 +20,7 @@ try{
   const report={ok:true,connection:connected.connection,config};
   const workflowFile=process.env.AI_FUTURE_COMFY_QA_WORKFLOW||'E:\\ComfyUI工作流\\MOSS-Image_SFT_INT8_8GB_文生图.json';
   const source=JSON.parse(await readFile(workflowFile,'utf8'));
-  const workflow=await api('/api/modules/drawing/workflows/import',{name:'真实 ComfyUI 验收工作流',document:source});
+  const workflow=await api('/api/modules/drawing/workflows/import',{name:'真实绘世验收工作流',document:source});
   Object.assign(report,{workflowId:workflow.id,nodeCount:workflow.nodeCount,fieldCount:workflow.fields.length});
   if(process.argv.includes('--generate')){
     const values={};for(const field of workflow.fields){if(field.input==='steps')values[field.key]=4;if(field.input==='width'||field.input==='height'||field.input==='custom_width'||field.input==='custom_height')values[field.key]=256;if(field.input==='text')values[field.key]=field.nodeId==='4'?'A blue ceramic cup and white jasmine flowers on a wooden desk by a sunlit window, soft natural light, still life.':'watermark, blur';if(field.input==='filename_prefix')values[field.key]='AI未来工作台/ComfyUI模块验收';}

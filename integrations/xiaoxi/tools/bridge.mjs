@@ -7,7 +7,7 @@ import path from 'node:path';
 import { buildCardContext } from './codex-bridge.mjs';
 import { buildBridgeMessages, requestBridgeCompletion } from './bridge-messages.mjs';
 import { createConversationStore } from './conversations.mjs';
-import { readUserProfile, userProfileText } from './user-profile.mjs';
+import { readUserProfile } from './user-profile.mjs';
 import { ROOT } from './card.mjs';
 import { readPersonaPrompt } from './personas.mjs';
 import { chatContextHistory, chatRetryHistory, isChatRetry, readChatVersionSelection } from './chat-retries.mjs';
@@ -47,9 +47,10 @@ function loadCfg() {
   }
 }
 
-function systemPrompt(personaId, profile = readUserProfile(ROOT)) {
-  const persona = readPersonaPrompt(ROOT, personaId, profile);
-  return { name: persona.name, text: persona.text + '\n\n' + userProfileText(profile) + '\n\n' + (profile.displayName
+function systemPrompt(personaId) {
+  const persona = readPersonaPrompt(ROOT, personaId);
+  const profile = readUserProfile(ROOT);
+  return { name: persona.name, text: persona.text + '\n\n' + (profile.displayName
     ? '用户已经确认称呼，称呼用户为“' + profile.displayName + '”。'
     : '用户还没有确认称呼时，先自然询问该怎么称呼；如果用户不愿提供，使用“你”。') };
 }
@@ -57,7 +58,7 @@ function systemPrompt(personaId, profile = readUserProfile(ROOT)) {
 async function once(cfg) {
   const r = await fetch(STUDIO + '/api/bridge/pending', { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('pending ' + r.status);
-  const { pending, userProfile } = await r.json();
+  const { pending } = await r.json();
   if (!pending || !pending.length) return false;
   const target = pending.at(-1);
   // 新消息显式保存人设；没有标记的是旧版林小汐记录。
@@ -70,25 +71,6 @@ async function once(cfg) {
   let heartbeat = null;
   let heartbeatBusy = false;
   let sendingReply = false;
-  let progressQueue = null, pendingProgress = null, latestProgress = {}, lastProgress = '';
-  function drainProgress() {
-    if (progressQueue || !pendingProgress || controller.signal.aborted) return;
-    progressQueue = (async () => {
-      while (pendingProgress && !controller.signal.aborted) {
-        const state = pendingProgress; pendingProgress = null;
-        try { await bridgeRequest('task-state', { ...identity, claimId, ...state }, controller.signal); }
-        catch (error) { if (error.statusCode === 409) controller.abort(); }
-      }
-    })().finally(() => { progressQueue = null; drainProgress(); });
-  }
-  function publishProgress(value) {
-    latestProgress = { ...latestProgress, ...value };
-    const key = JSON.stringify(latestProgress);
-    if (key === lastProgress) return;
-    lastProgress = key;
-    pendingProgress = latestProgress;
-    drainProgress();
-  }
   async function postReply(text, error = false) {
     return bridgeRequest('reply', {
       ...identity, text, personaId, personaName, error, claimId,
@@ -98,9 +80,8 @@ async function once(cfg) {
   try {
     const claimed = await bridgeRequest('task-start', { ...identity, backend: 'openai' }, controller.signal);
     claimId = claimed.claimId;
-    const tools = claimed.tools || [];
     heartbeat = setInterval(() => {
-      if (heartbeatBusy || progressQueue || controller.signal.aborted) return;
+      if (heartbeatBusy || controller.signal.aborted) return;
       heartbeatBusy = true;
       bridgeRequest('task-state', { ...identity, claimId }, controller.signal)
         .catch((error) => { if (error.statusCode === 409) controller.abort(); })
@@ -124,20 +105,15 @@ async function once(cfg) {
     const selectedMap = readChatVersionSelection(ROOT, target.cardName || '', target.conversationId || 'main');
     history = isChatRetry(target) ? chatRetryHistory(history, target, selectedMap) : chatContextHistory(history, selectedMap);
     if (isChatRetry(target)) context += '\n\n本轮是用户要求重新回复，只重新回应下面历史中的原提问，不解释重试任务，不引用已撤回答复，不重复执行原提问中的写入、确认、检查或打包操作。需要新草稿时重新展示完整稿并等待用户确认。';
-    const persona = systemPrompt(personaId, userProfile);
+    const persona = systemPrompt(personaId);
     personaName = persona.name;
-    const messages = buildBridgeMessages({ persona: persona.text, personaName: persona.name, personaId, context, history, toolsEnabled: tools.length > 0 });
+    const messages = buildBridgeMessages({ persona: persona.text, personaName: persona.name, personaId, context, history });
     await bridgeRequest('task-state', { ...identity, claimId, phase: 'waiting-model' }, controller.signal);
-    const replyText = await requestBridgeCompletion({ ...cfg, messages, tools }, { signal: controller.signal,
-      onProgress: publishProgress,
-      executeTool: (tool, args, { callId, signal }) => bridgeRequest('tool', { ...identity, claimId, callId, tool, args }, signal) });
-    while (progressQueue) await progressQueue;
-    controller.signal.throwIfAborted();
+    const replyText = await requestBridgeCompletion({ ...cfg, messages }, { signal: controller.signal });
     sendingReply = true;
     await postReply(replyText);
     return true;
   } catch (error) {
-    while (progressQueue) await progressQueue;
     if (controller.signal.aborted || error.statusCode === 409) return false;
     if (claimId && !sendingReply) await postReply('外部端口回复失败：' + String(error.message || error).slice(0, 500) + '。请检查接入设置后重试。', true);
     throw error;

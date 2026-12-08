@@ -7,7 +7,7 @@ import { McpReplServer } from '../debug/mcp-repl-server'
 import { ChatMessageHandler } from '../libs/mineflayer'
 import { createAgentContainer } from './container'
 
-export function CognitiveEngine(options: CognitiveEngineOptions & { isPeerBot?: (username: string) => boolean }): MineflayerPlugin {
+export function CognitiveEngine(options: CognitiveEngineOptions): MineflayerPlugin {
   let container: ReturnType<typeof createAgentContainer>
   let spawnHandler: (() => void) | null = null
   let mcpReplServer: McpReplServer | null = null
@@ -100,10 +100,10 @@ export function CognitiveEngine(options: CognitiveEngineOptions & { isPeerBot?: 
         // Conscious layer (LLM) events are still logged separately.
 
         // Set message handling via EventBus
-        const chatHandler = new ChatMessageHandler(bot.bot.username || bot.username)
+        const chatHandler = new ChatMessageHandler(bot.username)
         bot.bot.on('chat', (username, message) => {
-          if (chatHandler.isBotMessage(username) || options.isPeerBot?.(username)) {
-            // Workbench peers remain visible in chat history but cannot trigger AI or !pause.
+          if (chatHandler.isBotMessage(username)) {
+            // The bot's own chat line — it must not react to its own messages.
             return
           }
 
