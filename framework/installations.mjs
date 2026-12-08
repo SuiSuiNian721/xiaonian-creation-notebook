@@ -22,7 +22,7 @@ export class Installations {
   constructor({ store, dataDir, resourceCatalog = {}, installationAdapters = {}, chooseDirectory, sharedStore, sharedDirectory, sharedLocks }) {
     this.store = store;
     this.dataDir = dataDir;
-    this.sharedStore=sharedStore;this.sharedDirectory=sharedDirectory;this.sharedLocks=sharedLocks??new Map();
+    this.sharedStore=sharedStore;this.sharedDirectory=sharedDirectory;this.sharedLocks=sharedLocks;
     this.catalog = resourceCatalog;
     this.adapters = installationAdapters;
     this.openDirectoryDialog = chooseDirectory;

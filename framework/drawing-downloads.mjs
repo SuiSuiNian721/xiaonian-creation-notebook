@@ -28,9 +28,8 @@ function downloadInput(value) {
 }
 
 export class DrawingDownloads {
-  constructor({store, directory, config, fetchImpl = fetch, statfsImpl = statfs, idleTimeout = 30000, onCompleted}) {
+  constructor({store, directory, config, fetchImpl = fetch, statfsImpl = statfs, idleTimeout = 30000}) {
     this.store = store; this.directory = join(directory, 'downloads'); this.config = config; this.fetch = fetchImpl; this.statfs = statfsImpl; this.idleTimeout = idleTimeout;
-    this.onCompleted = onCompleted;
     this.records = new Map((store.getSetting(SETTING) || []).map(task => [task.id, task])); this.active = new Map(); this.creating = new Map(); this.closed = false;
     let changed = false;
     for (const task of this.records.values()) if (ACTIVE.has(task.status)) { task.status = 'interrupted'; task.error = '上次下载已中断，可继续下载。'; task.updatedAt = now(); changed = true; }
@@ -42,9 +41,9 @@ export class DrawingDownloads {
   list() { return [...this.records.values()].reverse().map(task => this.public(task)); }
   record(id) { const task = this.records.get(identifier(id)); if (!task) throw new WorkbenchError(404, '找不到下载任务。'); return task; }
   get(id) { return this.public(this.record(id)); }
-  update(task, values, persist = true) { Object.assign(task, values, {updatedAt:now()}); if (persist) this.persist(); if (values.status === 'completed') this.onCompleted?.(this.public(task)); }
+  update(task, values, persist = true) { Object.assign(task, values, {updatedAt:now()}); if (persist) this.persist(); }
   open() { if (this.closed) throw new WorkbenchError(409, '下载服务已关闭。'); }
-  async start(value, {queue = false} = {}) {
+  async start(value) {
     this.open(); const input = downloadInput(value); const fingerprint = requestHash(input);
     const existing = [...this.records.values()].find(task => task.requestId === input.requestId);
     if (existing) { if (existing.fingerprint !== fingerprint) throw new WorkbenchError(409, '下载请求标识已用于其他内容。'); return this.public(existing); }
@@ -53,10 +52,10 @@ export class DrawingDownloads {
       if (pending.fingerprint !== fingerprint) throw new WorkbenchError(409, '下载请求标识已用于其他内容。');
       return pending.promise;
     }
-    const promise = this.create(input, fingerprint, queue).finally(() => this.creating.delete(input.requestId));
+    const promise = this.create(input, fingerprint).finally(() => this.creating.delete(input.requestId));
     this.creating.set(input.requestId, {fingerprint, promise}); return promise;
   }
-  async create(input, fingerprint, queue = false) {
+  async create(input, fingerprint) {
     if (this.records.size >= 200) throw new WorkbenchError(409, '下载记录已达 200 项，请先导出记录并联系维护者整理。');
     const comfyPath = await checkedLocalPath(this.config().comfyPath);
     if (!isComfyDirectory(comfyPath)) throw new WorkbenchError(400, '请先配置有效的 ComfyUI 本体目录。');
@@ -64,14 +63,14 @@ export class DrawingDownloads {
     if (!await absent(target)) throw new WorkbenchError(409, '模型目录中已有同名文件，请使用其他文件名。');
     this.open();
     if ([...this.records.values()].some(task => task.target.toLowerCase() === target.toLowerCase() && task.status !== 'completed')) throw new WorkbenchError(409, '此目标已有下载记录，请继续原任务或使用其他文件名。');
-    if (this.active.size >= 2 && !queue) throw new WorkbenchError(409, '已有两个下载任务，请等待完成或暂停后再添加。');
+    if (this.active.size >= 2) throw new WorkbenchError(409, '已有两个下载任务，请等待完成或暂停后再添加。');
     const source = new URL(input.url);
     const task = {id:randomUUID(), requestId:input.requestId, fingerprint, url:input.url, source:source.origin + source.pathname,
       comfyPath, category:input.category, filename:input.filename, target, expectedSha256:input.sha256, actualSha256:null, verification:null,
       status:'queued', downloadedBytes:0, totalBytes:null, downloadComplete:false, createdAt:now(), updatedAt:now(), error:null, requiresRestart:false};
     this.records.set(task.id, task);
     try { this.persist(); } catch { this.records.delete(task.id); throw new WorkbenchError(500, '无法保存下载记录，请检查工作台资料目录后重试。'); }
-    if (this.active.size < 2) this.begin(task); return this.public(task);
+    this.begin(task); return this.public(task);
   }
   begin(task) {
     const job = {controller:new AbortController(), intent:null, promise:null}; this.active.set(task.id, job);
@@ -79,12 +78,11 @@ export class DrawingDownloads {
       // 存储故障不能通过再次写入同一故障存储来报告，也不能升级为未处理拒绝。
       Object.assign(task, {status:'failed', error:'无法保存下载记录，任务已停止。请检查工作台资料目录后重试。', updatedAt:now()});
       job.controller.abort();
-    }).finally(() => { this.active.delete(task.id); this.pump(); });
+    }).finally(() => this.active.delete(task.id));
   }
-  pump() { if (this.closed) return; for (const task of this.records.values()) { if (this.active.size >= 2) break; if (task.status === 'queued' && !this.active.has(task.id)) this.begin(task); } }
   async pause(id) {
     const task = this.record(id); const job = this.active.get(id);
-    if (!job) { if (task.status === 'queued') this.update(task, {status:'paused', error:null}); return this.public(task); }
+    if (!job) return this.public(task);
     job.intent = 'paused'; job.controller.abort(); await job.promise; return this.public(task);
   }
   async resume(id, value = {}) {

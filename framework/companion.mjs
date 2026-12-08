@@ -4,25 +4,15 @@ import {join,resolve} from 'node:path';
 import {WorkbenchError,fields} from './contracts.mjs';
 import {inspectAiriInstall} from './companion-source.mjs';
 import {completeAiriChat} from './companion-ai.mjs';
-import {characterAvatar} from './user-profile.mjs';
 
 const settingsRoutes=new Set(['/settings','/settings/airi-card','/settings/models','/settings/scene','/settings/memory','/settings/providers','/settings/connection','/settings/system','/settings/modules','/settings/modules/mcp','/settings/modules/vision','/settings/modules/hearing','/settings/modules/speech','/settings/modules/gaming-minecraft','/settings/modules/gaming-factorio','/settings/modules/artistry']);
 
 export class Companion {
-  constructor({store,dataDir,host,sharedAI,life,userProfile=()=>({}),packages=null,inspect=inspectAiriInstall}={}) {
-    this.store=store;this.host=host;this.sharedAI=sharedAI;this.life=life;this.inspect=inspect;this.packages=packages;this.userProfile=userProfile;
+  constructor({store,dataDir,host,sharedAI,life,packages=null,inspect=inspectAiriInstall}={}) {
+    this.store=store;this.host=host;this.sharedAI=sharedAI;this.life=life;this.inspect=inspect;this.packages=packages;
     this.dataDir=join(resolve(dataDir),'companion');this.status='idle';this.error='';this.pending=null;this.closed=false;this.closing=null;
     this.token=randomBytes(32).toString('hex');this.requests=new Set();
-    this.characterRevision=0;this.userProfileRevision=0;
-    this.unregisterMemoryHistory=this.life?.registerMemoryHistory?.('companion',{sessions:(id,route)=>this.memoryHistorySessions(id,route)});
-  }
-  memoryHistorySessions(id,route={}){
-    if(this.closed||this.status!=='running'||this.character()?.id!==id)return [];
-    const scopes=[...new Set(this.life.data.list(id,'companion-chat').map(m=>m.scope))],revision=this.characterRevision;
-    return scopes.filter(scope=>!route.conversationId||scope===`companion:${route.conversationId}`).map(scope=>{
-      const args={moduleId:'companion',conversationId:scope.slice('companion:'.length),userId:'owner',userName:this.userProfile().displayName||'本机对话者'};
-      return {args,valid:()=>!this.closed&&this.status==='running'&&this.characterRevision===revision&&this.character()?.id===id&&(!this.packages||this.packages.ready('companion')),read:()=>this.life.data.list(id,'companion-chat').filter(m=>m.scope===scope).sort((a,b)=>a.sequence-b.sequence).map(m=>({sourceId:m.sourceId,sequence:m.sequence,scope,input:m.input,reply:m.reply,createdAt:m.sourceCreatedAt??m.createdAt,args}))};
-    });
+    this.characterRevision=0;
   }
   state() {
     const install=this.source();
@@ -37,8 +27,7 @@ export class Companion {
     return this.install;
   }
   character(){
-    const state=this.store.state(),character=structuredClone(state.characters.find(item=>item.id===state.selectedCharacterId)||null);
-    return character?{...character,avatar:characterAvatar(character)}:null;
+    const state=this.store.state();return structuredClone(state.characters.find(item=>item.id===state.selectedCharacterId)||null);
   }
   async start(baseUrl) {
     this.packages?.require('companion');
@@ -53,19 +42,14 @@ export class Companion {
     this.pending=(async()=>{
       try {
         await mkdir(this.dataDir,{recursive:true});
-        await this.host.start({install,dataDir:this.dataDir,bootstrap:{baseUrl:baseUrl+'/internal/companion/ai/v1',token:this.token,model:'workbench-shared',theme:this.store.getSetting('preferences')?.theme||'light',character:this.character(),userProfile:this.userProfile()}});
-        if(this.host.syncCharacter||this.host.syncUserProfile){
-          let characterSynchronized,userProfileSynchronized;
-          do{
-            characterSynchronized=this.characterRevision;userProfileSynchronized=this.userProfileRevision;
-            await this.host.syncCharacter?.(this.character());
-            await this.host.syncUserProfile?.(this.userProfile());
-          }while((characterSynchronized!==this.characterRevision||userProfileSynchronized!==this.userProfileRevision)&&!this.closed);
+        await this.host.start({install,dataDir:this.dataDir,bootstrap:{baseUrl:baseUrl+'/internal/companion/ai/v1',token:this.token,model:'workbench-shared',theme:this.store.getSetting('preferences')?.theme||'light',character:this.character()}});
+        if(this.host.syncCharacter){
+          let synchronized;
+          do{synchronized=this.characterRevision;await this.host.syncCharacter(this.character());}while(synchronized!==this.characterRevision&&!this.closed);
         }
         if(this.closed){await this.host.close();throw new WorkbenchError(503,'虚拟陪伴正在关闭。');}
         this.packages?.require('companion');
         this.status='running';this.store.event({moduleId:'companion',kind:'companion.started',message:'完整陪伴运行端已接入。'});
-        const character=this.character();if(character)this.life?.organizeMemoryHistory?.(character.id,{moduleId:'companion'});
         return this.state();
       } catch(error){this.status='error';this.error=String(error.message).slice(0,500);throw new WorkbenchError(502,'陪伴启动失败：'+this.error);}
       finally{this.pending=null;}
@@ -93,7 +77,7 @@ export class Companion {
     this.authorize(token);
     const controller=new AbortController();this.requests.add(controller);
     const cancel=()=>controller.abort();signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)controller.abort();
-    const timer=setTimeout(cancel,900000);
+    const timer=setTimeout(cancel,180000);
     try{
       await this.characterPending;
       if(controller.signal.aborted)throw new WorkbenchError(409,'当前对话已取消或角色已切换。');
@@ -111,20 +95,20 @@ export class Companion {
       if(this.packages&&!this.packages.ready('companion'))return false;
       if(signal?.aborted||this.closed||revision!==this.characterRevision)return false;
       const next=await this.host?.characterContext?.();
-      return !native||!!next&&native.id===next.id&&native.conversationId===next.conversationId&&native.generation===next.generation&&native.sourceId===next.sourceId;
+      return !native||!!next&&native.id===next.id&&native.conversationId===next.conversationId&&native.generation===next.generation;
     };
-    return completeAiriChat({sharedAI:this.sharedAI,value,character,userProfile:this.userProfile(),signal,dataDir:this.dataDir,life:this.life,conversationId,
+    return completeAiriChat({sharedAI:this.sharedAI,value,character,signal,dataDir:this.dataDir,life:this.life,conversationId,
       runtimePolicy:this.packages?.policy('companion-full')?.prompt,ensureRuntime:()=>this.packages?.require('companion'),
       sourceId:native?.sourceId?`${conversationId}:${native.sourceId}`:undefined,canObserve:current,
       confirmDelivery:this.host?.confirmReply?text=>this.host.confirmReply({characterId:character.id,conversationId,sourceId:native?.sourceId,generation:native?.generation,text}):undefined,
-      onActions:(actions,guard)=>this.performActions({characterId:character.id,conversationId,sourceId:native?.sourceId,userSourceId:native?.sourceId,generation:native?.generation,actions,...guard}),
+      onActions:(actions,guard)=>this.performActions({characterId:character.id,conversationId,sourceId:native?.sourceId,actions,...guard}),
       onObservationError:()=>{this.error='回复已完成，角色整理或动作执行未完成。';}});
   }
   async performActions(value){
     const configRevision=value.configRevision??this.life?.configRevision?.(value.characterId),characterRevision=this.characterRevision,results=[];
-    const canAct=action=>!this.closed&&characterRevision===this.characterRevision&&(!value.canAct||value.canAct())&&(!this.packages||this.packages.ready('companion'))&&(!this.life?.full||this.life.full(value.characterId,configRevision,{moduleId:'companion'})||(action?.type==='record'&&action.voiceId&&this.life.configRevision(value.characterId)===configRevision));
+    const canAct=()=>!this.closed&&characterRevision===this.characterRevision&&(!value.canAct||value.canAct())&&(!this.packages||this.packages.ready('companion'))&&(!this.life?.full||this.life.full(value.characterId,configRevision,{moduleId:'companion'}));
     for(const [index,action] of (value.actions||[]).entries()){
-      if(!canAct(action))break;
+      if(!canAct())break;
       if(action.type==='help')this.life?.action?.(value.characterId,{kind:'help',moduleId:'companion',conversationId:value.conversationId,text:action.text,ownerId:action.ownerId,status:'pending'});
       else results.push(...(await this.host?.actions?.({...value,sourceId:`${value.sourceId}:action:${index}`,actions:[action]})??[]));
     }
@@ -155,26 +139,18 @@ export class Companion {
   }
   async syncCharacter(){
     this.characterRevision++;
-    this.life?.cancelMemoryHistory?.({moduleId:'companion'});
     for(const controller of this.requests)controller.abort();
     if(this.status!=='running'||!this.host?.syncCharacter)return;
     const character=this.character();
     this.characterPending=(this.characterPending||Promise.resolve()).catch(()=>{}).then(()=>this.host.syncCharacter(character));
     await this.characterPending;
   }
-  async syncUserProfile(){
-    this.userProfileRevision++;
-    if(this.status!=='running'||!this.host?.syncUserProfile)return;
-    const profile=this.userProfile();
-    this.userProfilePending=(this.userProfilePending||Promise.resolve()).catch(()=>{}).then(()=>this.host.syncUserProfile(profile));
-    await this.userProfilePending;
-  }
   hide() {
     this.host?.hideAll?.();
     this.host?.viewport?.({visible:false});for(const controller of this.requests)controller.abort();
   }
   close() {
-    if(!this.closing)this.closing=(async()=>{this.closed=true;this.unregisterMemoryHistory?.();this.hide();await this.pending?.catch(()=>{});await this.host?.close();this.status='closed';})();
+    if(!this.closing)this.closing=(async()=>{this.closed=true;this.hide();await this.pending?.catch(()=>{});await this.host?.close();this.status='closed';})();
     return this.closing;
   }
 }

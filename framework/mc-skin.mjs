@@ -120,10 +120,7 @@ export class MinecraftSkin {
       const png=await readFile(join(directory,'output','skin.png'));
       if(!manifest.validation?.passed||manifest.png_readback_verified!==true||manifest.output_sha256!==digest(png))throw new Error('皮肤输出未通过校验，已保留制作记录供检查。');
       for(const file of FILES.keys()){const info=await stat(join(directory,'output',file));if(!info.isFile()||info.size>15*1024*1024)throw new Error('皮肤产物缺失或大小异常。');}
-      if(job.outputPath){
-        try{const archive=await localSkinDirectory(join(job.outputPath,'AI未来皮肤',job.id),{create:true});for(const file of FILES.keys())await copyFile(join(directory,'output',file),join(archive,file),1);job.archived=archive;}
-        catch{job.warning='皮肤已保存到工作台，但额外作品目录归档失败。可下载 PNG 和分层图，另存到作品目录。';}
-      }
+      if(job.outputPath){const archive=await localSkinDirectory(join(job.outputPath,'AI未来皮肤',job.id),{create:true});for(const file of FILES.keys())await copyFile(join(directory,'output',file),join(archive,file),1);job.archived=archive;}
       if(signal.aborted)throw new Error('皮肤制作已取消。');
       job.files=Object.fromEntries([...FILES.keys()].map(file=>[file,`/api/modules/mc-skin/files/${job.id}/${file}`]));job.validation=manifest.validation;job.status='completed';job.finishedAt=new Date().toISOString();job.summary=plan.summary||'';job.usage=result.usage||null;this.save(job);
       if(job.characterId)this.db.prepare('INSERT OR IGNORE INTO assets VALUES(?,?,?,?,?,?)').run(job.id,'skin',job.name,'mc-skin',job.characterId,`mc-skin/jobs/${job.id}/output/skin.png`);

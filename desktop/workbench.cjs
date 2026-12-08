@@ -3,10 +3,7 @@ const { app, BrowserWindow, Menu, dialog, shell,ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
-const { ProcessLogWindows } = require('./process-log-window.cjs');
-const {handleResourceWindowOpen,isWorkbenchClipboardWrite}=require('./external-resources.cjs');
-const {createPathDialogs}=require('./path-picker.cjs');
-const {installWorkbenchDownloads}=require('./downloads.cjs');
+const { ProcessLogWindows, isLogClipboardWrite } = require('./process-log-window.cjs');
 const {CompanionHost}=require('./companion-host.cjs');
 const {WorkbenchImmersion}=require('./workbench-immersion.cjs');
 
@@ -23,12 +20,11 @@ if (['drawing','drawing-manager','launcher-split','process-log'].includes(qaSuit
 const qa = process.env.AI_FUTURE_WORKBENCH_QA === '1';
 const qaDir = process.env.AI_FUTURE_WORKBENCH_QA_DIR || path.join(root,'qa',`workbench-${Date.now()}`);
 const isolatedProfile = process.env.AI_FUTURE_WORKBENCH_PROFILE_DIR;
-app.setName('小念的创作笔记');
+app.setName('AI未来 工作台');
 app.setPath('userData', qa ? path.join(qaDir,'profile') : isolatedProfile ? path.resolve(isolatedProfile) : path.join(app.getPath('appData'),'AI-Future-Workbench'));
 if (!qa && !app.requestSingleInstanceLock()) { app.quit(); return; }
 if (qa) { app.commandLine.appendSwitch('disable-background-timer-throttling'); app.commandLine.appendSwitch('disable-renderer-backgrounding'); }
 let window;
-const pathDialogs=createPathDialogs({dialog,getWindow:()=>window});
 let runtime;
 let logWindows;
 let companionHost;
@@ -95,26 +91,26 @@ app.whenReady().then(async () => {
   companionHost=createCompanionHost(null);
   runtime = await createWorkbench({
     dataDir:qa ? path.join(qaDir,'data') : path.join(app.getPath('userData'),'data'),port:0,
-    drawingOptions:{downloadsDirectory:app.getPath('downloads')},
     companionOptions:{host:companionHost},
     instanceOptionsFactory:async({instanceId,moduleId})=>moduleId==='companion'?{companionOptions:{host:createCompanionHost(instanceId)}}:{},
     openArtifactDirectory:async directory => {const error=await shell.openPath(directory);if(error)throw new Error(error);},
     openComfyUI:async url => {const target=new URL(url);if(!['http:','https:'].includes(target.protocol)||target.username||target.password)throw new Error('ComfyUI 地址无效。');await shell.openExternal(target.href);},
     openMinecraftAuth:async () => {await shell.openExternal('https://www.microsoft.com/link');},
     openProcessLog:source => {logWindows.open(source);},
-    chooseDirectory:pathDialogs.chooseDirectory,
-    choosePath:pathDialogs.choosePath,
+    chooseDirectory:async ({defaultPath,purpose}) => {
+      if (!window || window.isDestroyed()) return null;
+      const result = await dialog.showOpenDialog(window, {title:purpose==='environment'?'选择扫描文件夹':'选择安装文件夹',buttonLabel:'选择此文件夹',defaultPath,properties:purpose==='environment'?['openDirectory']:['openDirectory','createDirectory']});
+      return result.canceled ? null : result.filePaths[0] ?? null;
+    },
   });
   window = new BrowserWindow({
-    width:1420,height:960,minWidth:780,minHeight:640,show:!qa,title:'小念的创作笔记',icon:path.join(root,'public-workbench/app.ico'),backgroundColor:'#f3eaf3',autoHideMenuBar:true,
+    width:1420,height:960,minWidth:780,minHeight:640,show:!qa,title:'AI-未来 · 角色创作工作台',backgroundColor:'#f3eaf3',autoHideMenuBar:true,
     webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,preload:path.join(__dirname,'workbench-preload.cjs'),backgroundThrottling:!qa,offscreen:qa,autoplayPolicy:'user-gesture-required'},
   });
-  const releaseDownloads=installWorkbenchDownloads({session:window.webContents.session,getBaseURL:()=>runtime.url,getDownloadsPath:()=>app.getPath('downloads')});
-  app.once('will-quit',releaseDownloads);
   immersion=new WorkbenchImmersion({getWindow:()=>window,ipcMain});immersion.attach(window.webContents);
-  window.webContents.setWindowOpenHandler(details => handleResourceWindowOpen(details,{baseURL:runtime.url,openExternal:url=>shell.openExternal(url),openLog:target=>logWindows.open(target),onError:error=>dialog.showErrorBox('无法打开资源页面',error.message)}));
+  window.webContents.setWindowOpenHandler(details => logWindows.handleWindowOpen(details));
   window.webContents.on('will-navigate',(event,target) => { if(new URL(target).origin !== new URL(runtime.url).origin) event.preventDefault(); });
-  window.webContents.session.setPermissionRequestHandler((contents,permission,callback) => callback(!!contents && !contents.isDestroyed() && isWorkbenchClipboardWrite(runtime.url,contents.getURL(),permission)));
+  window.webContents.session.setPermissionRequestHandler((contents,permission,callback) => callback(!!contents && !contents.isDestroyed() && isLogClipboardWrite(runtime.url,contents.getURL(),permission)));
   window.webContents.on('before-input-event',(event,input)=>{
     if(input.type==='keyDown' && (input.key==='F5' || (input.control && input.key.toLowerCase()==='r'))) {event.preventDefault();void reloadWithDrafts();}
   });
@@ -155,7 +151,7 @@ app.whenReady().then(async () => {
   if(qa) qaWrite('error.txt',error.stack || String(error));
   else {
     try { fs.mkdirSync(app.getPath('userData'),{recursive:true}); fs.writeFileSync(path.join(app.getPath('userData'),'startup-error.log'),error.stack || String(error),'utf8'); } catch {}
-    dialog.showErrorBox('小念的创作笔记无法启动',`${error.message}\n\n启动记录保存在应用数据目录的 startup-error.log。`);
+    dialog.showErrorBox('AI-未来 工作台无法启动',`${error.message}\n\n启动记录保存在应用数据目录的 startup-error.log。`);
   }
   app.exit(1);
 });

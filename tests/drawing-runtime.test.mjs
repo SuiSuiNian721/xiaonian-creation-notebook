@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -85,15 +84,8 @@ test('启动日志不可写时记录明确失败，不能遗留 starting 状态'
 });
 
 test('关闭运行组件不杀启动服务，之后的退出事件不再写 store', async t => {
-  let child, closed;
-  const f = await runtimeFixture(t, { spawnImpl: (_executable, _args, options) => {
-    child = spawn(process.execPath, ['-e', 'setTimeout(() => { console.log("survived"); }, 180)'], options);
-    closed = once(child, 'close');
-    return child;
-  } });
-  await f.runtime.launch(); child.ref(); await f.runtime.close(); f.store.close();
-  // Windows keeps the fixture working directory locked until the detached child exits.
-  await closed;
+  const f = await runtimeFixture(t, { spawnImpl: (_executable, _args, options) => spawn(process.execPath, ['-e', 'setTimeout(() => { console.log("survived"); }, 180)'], options) });
+  await f.runtime.launch(); await f.runtime.close(); f.store.close(); await delay(450);
   assert.match(await readFile(join(f.directory, 'drawing/comfy-startup.log'), 'utf8'), /survived/);
 });
 

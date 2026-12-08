@@ -9,7 +9,7 @@ const sha256=file=>createHash('sha256').update(readFileSync(file)).digest('hex')
 const json=(file,value)=>writeFileSync(file,JSON.stringify(value,null,2)+'\n',{encoding:'utf8',mode:0o600});
 const quote=identifier=>'"'+identifier.replaceAll('"','""')+'"';
 const folders={cards:['card-studio'],drawing:['drawing/images','drawing/uploads'],comfyui:['drawing/downloads','drawing/snapshots'],qq:['qq'],companion:['companion'],'mc-skin':['mc-skin'],'mc-play':['mc-play']};
-const tables={drawing:['drawing_workflows','drawing_jobs','drawing_images','drawing_hidden_jobs'],'mc-skin':['mc_skin_uploads','mc_skin_jobs']};
+const tables={drawing:['drawing_workflows','drawing_jobs','drawing_images'],'mc-skin':['mc_skin_uploads','mc_skin_jobs']};
 
 // Synchronous SQLite snapshots hold the JS writer at one event-loop boundary; never copy a WAL database as ordinary bytes.
 function snapshotTree(source,target,manifest,base=source){

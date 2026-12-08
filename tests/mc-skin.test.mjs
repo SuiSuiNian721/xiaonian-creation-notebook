@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -28,18 +28,6 @@ async function fixture(t,{complete=async()=>({text:JSON.stringify(pixelPlan())})
   return {...app,directory,api,skin,enable};
 }
 const request=(extra={})=>({requestId:randomUUID(),name:'像素验收',instruction:'紫色衣装与紫瞳，制作一份像素候选。',model:'slim',eyeTemplate:'eye_A',referenceIds:[],...extra});
-
-test('额外归档目录失败仍发布已校验的本地皮肤，可下载与确认',async t=>{
-  const app=await fixture(t);await app.enable();
-  const output=join(app.directory,'external');await mkdir(output);
-  await writeFile(join(output,'AI未来皮肤'),'archive blocker','utf8');
-  await app.api('/api/modules/mc-skin/config',{values:{workspacePath:output}},'PUT');
-  const job=await finished(app,(await app.skin('jobs',request())).id);
-  assert.equal(job.status,'completed',job.error);assert.equal(job.validation.passed,true);
-  assert.match(job.warning,/归档|作品目录/);
-  assert.equal((await fetch(app.url+job.files['skin.png'])).status,200);
-  assert.equal((await app.skin('jobs/'+job.id+'/approve',{})).approved,true);
-});
 
 test('环境检查期间关闭皮肤模块不会迟到入队或启动制作',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'skin-close-race-'));const store=new WorkbenchStore(directory);

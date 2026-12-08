@@ -39,7 +39,7 @@ export function hydrateIcons(root = document) { root.querySelectorAll('[data-ico
 export function help(text, label = '查看说明') {
   return `<button type="button" class="help-button" data-help="${escape(text)}" aria-label="${escape(label)}" aria-expanded="false">${icon('info')}</button>`;
 }
-export const moduleIcon = (id, extra = '') => {const symbol=id==='companion-lite'?'companion':id==='voice-design'?'voice':id.startsWith('character-')?'cards':id;return `<span class="module-icon tone-${escape(symbol)} ${escape(extra)}">${icon(symbol)}</span>`;};
+export const moduleIcon = (id, extra = '') => {const symbol=id==='companion-lite'?'companion':id.startsWith('character-')?'cards':id;return `<span class="module-icon tone-${escape(symbol)} ${escape(extra)}">${icon(symbol)}</span>`;};
 export function dateLabel(value) {
   if (!value) return '尚未打开';
   const date = new Date(value);

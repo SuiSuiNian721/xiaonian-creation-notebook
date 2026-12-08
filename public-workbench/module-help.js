@@ -12,13 +12,8 @@ window.__workbenchHelpKey=event=>activeHelp?.handleKey(event)===true;
 export function mountModuleHelp(root,ctx,module){
   const baseGuide=moduleGuides[module.id],actions=root.querySelector('.module-header-actions');
   if(!baseGuide||!actions||ctx.signal.aborted)return;
-  const componentInstallation=!!root.querySelector('[data-component-installation]');
-  const installation=componentInstallation||!!root.querySelector('[data-package-installation]'),sessionKey=(ctx.instanceId||'library')+':'+module.id+(installation?':install':'');
-  const guide=componentInstallation?{...baseGuide,steps:[
-    {title:'先准备运行组件',body:'查看组件状态和安装大小。安装完成后会进入模块，安装本身不会启动任务。',targets:['[data-component-row]','[data-component-installation]']},
-    {title:'安装组件',body:'从配置的来源安装，也可导入本机组件包。当前发行版没有组件包时，先配置可用的组件下载源。',targets:['[data-component-action="install"]','[data-component-action="import"]','[data-component-installation]']},
-    {title:'配置下载来源',body:'需要更换下载源时展开这里，填写组件包目录地址并保存，再刷新组件状态。',targets:['.component-source summary']},
-  ]}:installation?{...baseGuide,steps:[
+  const installation=!!root.querySelector('[data-package-installation]'),sessionKey=(ctx.instanceId||'library')+':'+module.id+(installation?':install':'');
+  const guide=installation?{...baseGuide,steps:[
     {title:'先准备组件',body:'查看清单中的来源、体积和公共依赖，再确认安装。安装不会调用 AI。',targets:['#resource-plan-preview','[data-package-installation]']},
     {title:'也可使用本地安装包',body:'可以保存组件包，或选择之前保存的本地包。安装时会核对版本和文件内容。',targets:['[data-package-import]']},
     {title:'安装好后继续',body:'完成安装后点击这里进入模块，接着介绍它的实际用法。',targets:['[data-package-continue]']},
@@ -73,10 +68,8 @@ export function mountModuleHelp(root,ctx,module){
   }
   function position(scroll=false){
     if(mode!=='tour'||ctx.signal.aborted)return;
-    const result=resolveTarget(),nextTarget=result?.node,targetChanged=nextTarget!==target;
-    target=nextTarget;
-    // Async content can replace the loading placeholder after the step has opened.
-    if((scroll||targetChanged)&&target)target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    const result=resolveTarget();target=result?.node;
+    if(scroll&&target)target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
     const rect=target?.getBoundingClientRect(),gap=16,pad=16;
     const box=card.getBoundingClientRect(),width=box.width,height=box.height;
     let left=(innerWidth-width)/2,top=(innerHeight-height)/2;

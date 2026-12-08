@@ -27,23 +27,19 @@ function decorators(entry) {
   return { flags, unknown, content };
 }
 
-function acceptScriptResult(context, result) {
-  context.variables = validateVariables(result.variables);
-  if (result.actions.some(action => ['messages-updated', 'messages-created', 'messages-deleted'].includes(action.type))) {
-    context.history = result.messages.map(({ message_id, message, ...entry }) => Object.hasOwn(entry, 'content') ? entry : { ...entry, content: message ?? '' });
-  }
-}
-
-async function scriptsFor(card, context, events = [], lifecycle = {}) {
+async function scriptsFor(card, context, events = []) {
   const actions = [], trace = [];
   if (!card.scripts.length) return { actions, trace };
   if (!context.settings.scriptsEnabled) return { actions, trace: [{ type: 'scripts', reason: 'scripts-disabled', count: card.scripts.length }] };
-  try {
-    const result = await runCharacterScript('', { ...context, character: card, messages: context.history, scripts: card.scripts.filter(script => script.enabled !== false), events, ...lifecycle });
-    acceptScriptResult(context, result);
-    actions.push(...result.actions); trace.push(...result.trace);
-    return { actions, trace, text: result.text };
-  } catch (error) { trace.push({ type: 'script', error: error.message }); return { actions, trace }; }
+  for (const script of card.scripts) {
+    if (script.enabled === false) continue;
+    try {
+      const result = await runCharacterScript(script.content, { ...context, character: card, messages: context.history, events });
+      context.variables = validateVariables(result.variables);
+      actions.push(...result.actions); trace.push({ type: 'script', name: script.name ?? script.id ?? '', executed: true }, ...result.trace);
+    } catch (error) { trace.push({ type: 'script', name: script.name ?? script.id ?? '', error: error.message }); }
+  }
+  return { actions, trace };
 }
 
 async function rendered(content, context, source) {
@@ -52,7 +48,7 @@ async function rendered(content, context, source) {
     if (value.includes('<%')) {
       if (context.settings.templatesEnabled === false) { context.trace.push({ type: 'template', source, reason: 'templates-disabled' }); return ''; }
       const result = await renderTemplate(value, { ...context, messages: context.history });
-      value = result.text; acceptScriptResult(context, result); context.trace.push(...result.trace); context.actions.push(...result.actions);
+      value = result.text; context.variables = validateVariables(result.variables); context.trace.push(...result.trace); context.actions.push(...result.actions);
     }
     return substituteMacros(value, context);
   } catch (error) { context.trace.push({ type: 'template', source, error: error.message }); return ''; }
@@ -98,7 +94,7 @@ export async function renderCharacter(character, options = {}) {
     context.variables = initialOpening.variables; context.trace.push(...initialOpening.trace);
     context.variables.__workbenchRuntimeInitialized = true;
   }
-  const scripts = await scriptsFor(card, context, [{ name: 'generation_started', args: ['normal', {}, false] }], { initialized: initialize, greetingIndex: settings.greetingIndex ?? 0 });
+  const scripts = await scriptsFor(card, context, [{ name: 'generation_started', args: ['normal', {}, false] }]);
   context.trace.push(...scripts.trace); context.actions.push(...scripts.actions);
   for (let i = 0; i < context.history.length; i++) {
     const message = context.history[i];
@@ -177,12 +173,10 @@ export async function processCharacterOutput(text, options = {}) {
   const card = options.character ? parseCharacter(options.character) : parseCharacter({ name: '角色' });
   const settings = options.settings ?? {}, previousVariables = validateVariables(structuredClone(options.variables ?? {}));
   const changed = processVariableBlocks(text, previousVariables, settings);
-  const scripted = settings.scriptsEnabled && card.scripts.some(script => script.enabled !== false);
-  const context = { character: card, settings, variables: scripted ? structuredClone(previousVariables) : changed.variables, previousVariables, history: structuredClone(options.history ?? []), worldbooks: externalBooks(options.worldbooks ?? settings.worldbooks ?? []), userName: options.userName ?? '对话者', latestInput: options.latestInput??'', trace: scripted ? [] : [...changed.trace], actions: [], random: seededRandom(options.seed ?? text), runType: 'render' };
-  const scripts = await scriptsFor(card, context, context.history.length ? [{ name: 'message_received', args: [context.history.length - 1] }] : [], scripted ? { variableUpdate: { text, settings: { dialect: settings.dialect ?? 'auto' } } } : {});
-  if (scripted && scripts.text === undefined) { context.variables = changed.variables; context.trace.push(...changed.trace); }
+  const context = { character: card, settings, variables: changed.variables, previousVariables, history: options.history ?? [], worldbooks: externalBooks(options.worldbooks ?? settings.worldbooks ?? []), userName: options.userName ?? '对话者', latestInput: options.latestInput??'', trace: [...changed.trace], actions: [], random: seededRandom(options.seed ?? text), runType: 'render' };
+  const scripts = await scriptsFor(card, context, [{ name: 'mag_variable_update_ended', variables: true }, ...(context.history.length?[{ name: 'message_received', args: [context.history.length-1] }]:[])]);
   context.trace.push(...scripts.trace); context.actions.push(...scripts.actions);
-  let output = scripts.text ?? changed.text;
+  let output = changed.text;
   for (const entry of [...card.worldbook, ...context.worldbooks.filter(book=>book.enabled!==false).flatMap(book => normalizeWorldbook(book, book.name))]) {
     const { flags, content } = decorators(entry);
     if (!entry.enabled || (!flags.render_before && !flags.render_after)) continue;

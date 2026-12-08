@@ -1,9 +1,5 @@
-const params = new URLSearchParams(location.search);
-const taskId = params.get('task'), instanceId = params.get('instance');
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const invalidTarget = [...params.keys()].some(key => !['task','instance'].includes(key) || params.getAll(key).length !== 1 || !uuid.test(params.get(key)));
-const prefix = instanceId ? '/instances/' + encodeURIComponent(instanceId) : '';
-const endpoint = invalidTarget ? null : prefix + (taskId ? '/api/modules/drawing/manager/tasks/' + encodeURIComponent(taskId) + '/logs' : '/api/modules/drawing/runtime/logs');
+const taskId = new URLSearchParams(location.search).get('task');
+const endpoint = taskId ? '/api/modules/drawing/manager/tasks/' + encodeURIComponent(taskId) + '/logs' : '/api/modules/drawing/runtime/logs';
 const find = selector => document.querySelector(selector);
 const output = find('#log-output');
 const follow = find('#log-follow');
@@ -37,7 +33,6 @@ function renderText() {
 }
 async function refresh() {
   if(closed)return;
-  if(!endpoint){status.textContent='读取失败';status.dataset.state='failed';message(notice,'日志链接中的实例或任务标识无效，请从原页面重新打开。',true);return;}
   controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),8000);
   try {

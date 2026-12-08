@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
@@ -18,14 +17,14 @@ function browserFixture() {
   const field = (key, label, type = 'path') => ({key, label, type, help:'', placeholder:''});
   const drawing = {id:'drawing', name:'角色绘图', config:{comfyPath:'E:\\old\\ComfyUI',workflowPath:'E:\\workflows',outputPath:'E:\\art',serviceUrl:'http://remote.test:8188'}, settings:[field('comfyPath','ComfyUI 目录'),field('workflowPath','工作流目录'),field('outputPath','作品目录'),field('serviceUrl','服务地址','url')]};
   const module = (id, settings) => ({id, name:id, config:{}, settings, checks:{}, capabilities:[], requirements:[], optionalIntegrations:[], usesCharacterContext:false});
-  const modules = [drawing,module('comfyui',[]),module('training',[field('trainerPath','训练器目录'),field('outputPath','训练产物目录')]),module('voice',[field('voicePath','声音模型')]),module('mc-play',[]),module('mc-skin',[field('pythonPath','Python 可执行文件'),field('skinPath','原皮肤'),field('outputPath','作品目录')]),module('qq',[]),module('companion',[])];
+  const modules = [drawing,module('comfyui',[]),module('training',[field('trainerPath','训练器目录'),field('outputPath','训练产物目录')]),module('voice',[field('voicePath','声音模型')]),module('mc-play',[]),module('mc-skin',[field('pythonPath','Python 可执行文件'),field('skinPath','原皮肤'),field('outputPath','作品目录')]),module('qq',[])];
   for(const item of modules)item.discovery=window.discoveryTargets[item.id];
   const candidate = (id, values, label = id, selectable = true) => ({id, kind:'local', label, path:Object.values(values)[0], values, selectable, ...(!selectable?{reason:'此目录不是工作台固定版本运行包'}:{})});
   const fixture = window.envTest = {
     ui:{moduleTabs:{}}, drafts:new window.Drafts(), state:{modules,characters:[],events:[],selectedCharacterId:null}, calls:[],
     candidates:{drawing:[candidate('comfy-one',{comfyPath:'E:\\one\\ComfyUI',outputPath:'E:\\one\\ComfyUI\\output',workflowPath:'E:\\one\\ComfyUI\\user\\default\\workflows'},'ComfyUI 本体'),candidate('comfy-two',{comfyPath:'F:\\portable\\ComfyUI',outputPath:'F:\\portable\\ComfyUI\\output',workflowPath:'F:\\portable\\ComfyUI\\user\\default\\workflows'},'ComfyUI 便携包')],training:[candidate('trainer',{trainerPath:'E:\\tools\\Next-Trainer'})],'mc-play':[candidate('world',{serverHost:'192.168.1.7',serverPort:'54321'},'念念的世界')],'mc-skin':[candidate('python',{pythonPath:'E:\\Python\\python.exe'})],qq:[candidate('unsupported',{installDirectory:'E:\\NapCat'},'独立 NapCat',false),candidate('managed',{installDirectory:'E:\\qq-runtime'},'工作台运行包')]},
     mc:{config:{serverHost:'127.0.0.1',serverPort:'25565',gameVersion:'1.21.1',authMode:'offline',playerName:'Momo',ownerName:'Niannian'},connection:{status:'disconnected'},runtime:{available:true,version:'test'},history:[],aiEnabled:false},
-    skinRuntime:{available:false,error:'尚未检查 Python'},drawingRuntime:{settings:{pythonPath:'E:\\old\\python.exe',vramMode:'lowvram'}},issues:{},
+    skinRuntime:{available:false,error:'尚未检查 Python'},issues:{},
     deferred:[], pending:[], scanError:null, directory:'F:\\chosen', selected:[], adopting:false, denySelection:false,
   };
   fixture.candidates.comfyui = copy(fixture.candidates.drawing);
@@ -33,7 +32,6 @@ function browserFixture() {
   fixture.release = moduleId => {const index=fixture.pending.findIndex(item=>item.moduleId===moduleId);if(index<0)throw new Error('没有延迟扫描');fixture.pending.splice(index,1)[0].resolve();};
   fixture.api = async (path,{method='GET',body}={}) => {
     fixture.calls.push({path,method,body:copy(body)});
-    if(path.startsWith('/api/environment/state?'))return {attempted:false,result:null};
     if(path==='/api/environment/scan') {
       const error=fixture.scanError;
       const result={moduleId:body.moduleId,candidates:copy(fixture.candidates[body.moduleId]||[]),issues:copy(fixture.issues[body.moduleId]||[]),partial:false,warnings:[],scannedAt:new Date().toISOString(),canChooseDirectory:true};
@@ -45,17 +43,8 @@ function browserFixture() {
     if(path==='/api/modules/mc-play/state')return copy(fixture.mc);
     if(path==='/api/modules/mc-skin/state')return {jobs:[],templates:[],runtime:copy(fixture.skinRuntime)};
     const route=path.match(/^\/api\/modules\/([^/]+)\/config$/);
-    if(route&&method==='PUT'){
-      const target=modules.find(item=>item.id===route[1]);
-      if(route[1]==='drawing'&&body.runtimeSettings){
-        if(fixture.deferRuntimeSave)await new Promise(resolve=>fixture.releaseRuntimeSave=resolve);
-        if(fixture.failDrawingSave)throw new Error('配置保存失败');
-        fixture.drawingRuntime.settings={...fixture.drawingRuntime.settings,...body.runtimeSettings};
-      }
-      target.config={...target.config,...body.values};return {config:copy(target.config),checks:{},...(body.runtimeSettings?{runtimeSettings:copy(fixture.drawingRuntime.settings)}:{})};
-    }
+    if(route&&method==='PUT'){const target=modules.find(item=>item.id===route[1]);target.config={...target.config,...body.values};return {config:copy(target.config),checks:{}};}
     if(path==='/api/modules/drawing/discover')return {comfyPath:'E:\\normalized\\ComfyUI'};
-    if(path==='/api/modules/drawing/runtime'){if(fixture.runtimeError)throw new Error('运行设置暂时无法读取');const snapshot=copy(fixture.drawingRuntime);if(fixture.deferRuntime)await new Promise(resolve=>fixture.releaseRuntime=resolve);return snapshot;}
     throw new Error(`未配置的接口：${method} ${path}`);
   };
   fixture.mount = async (kind, fresh = false) => {
@@ -68,19 +57,17 @@ function browserFixture() {
     if(kind==='mc-play')window.mountMC(target,ctx);
     if(kind==='training'||kind==='voice'){fixture.ui.moduleTabs[kind]='config';window.defineModuleView({id:kind,flow:[],guide:[]})(target,ctx);}
     if(kind==='mc-skin')window.mountSkin(target,ctx);
-    if(kind==='component'||kind==='companion'){
+    if(kind==='component'){
       const {mountEnvironmentDiscovery}=await import('/environment-view.js');
-      fixture.component=mountEnvironmentDiscovery(target,ctx,{moduleId:kind==='companion'?'companion':'qq',canSelect:()=>!fixture.denySelection,onSelect:async candidate=>{fixture.selected.push(candidate.id);if(fixture.adopting)await new Promise(resolve=>{fixture.finishAdoption=resolve;});if(fixture.adoptionError)throw new Error(fixture.adoptionError);}});
+      fixture.component=mountEnvironmentDiscovery(target,ctx,{moduleId:'qq',canSelect:()=>!fixture.denySelection,onSelect:async candidate=>{fixture.selected.push(candidate.id);if(fixture.adopting)await new Promise(resolve=>{fixture.finishAdoption=resolve;});if(fixture.adoptionError)throw new Error(fixture.adoptionError);}});
     }
     fixture.ctx=ctx;fixture.kind=kind;
   };
 }
 
 async function runBrowserTests() {
-  const {app, BrowserWindow, session}=createRequire(import.meta.url)('electron');
-  if(process.env.AI_FUTURE_ENV_UI_PROFILE)app.setPath('userData',process.env.AI_FUTURE_ENV_UI_PROFILE);
+  const {app, BrowserWindow}=createRequire(import.meta.url)('electron');
   app.on('window-all-closed',()=>{});await app.whenReady();
-  session.defaultSession.setSpellCheckerEnabled(false);session.defaultSession.setSpellCheckerLanguages([]);
   const staticRoot=join(root,'public-workbench');
   const server=createServer(async(req,res)=>{
     if(req.url==='/test'){
@@ -92,7 +79,7 @@ async function runBrowserTests() {
     catch{res.writeHead(404);res.end();}
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const window=new BrowserWindow({show:false,width:1440,height:1100,webPreferences:{offscreen:true,nodeIntegration:false,contextIsolation:true,spellcheck:false}});
+  const window=new BrowserWindow({show:false,width:1440,height:1100,webPreferences:{offscreen:true,nodeIntegration:false,contextIsolation:true}});
   const errors=[];window.webContents.on('console-message',event=>{if(/Uncaught|TypeError|ReferenceError/.test(event.message))errors.push(event.message);});
   const js=async source=>{try{return await window.webContents.executeJavaScript(source);}catch(error){throw new Error(`页面脚本执行失败：${source}\n${errors.join('\n')}\n${error.message}`);}};
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -157,53 +144,11 @@ async function runBrowserTests() {
     assert.equal(await js(`document.querySelector('#config-voicePath').value`),'');
     checks.push('切页后忽略迟到扫描响应，其他工具不增加扫描控件');
 
-    await js(`envTest.drawingRuntime.settings.pythonPath='E:\\\\old\\\\python.exe';void 0`);
-    await mount('comfyui');await wait('启动器复用绘图空结果',`document.querySelector('[data-environment-empty]')`);
-    await click('[data-environment-rescan]');await wait('启动器扫描',`document.querySelectorAll('${adopt}').length===2`);
-    await wait('Python 启动配置',`document.querySelector('#connection-python')`);
-    await js(`envTest.candidates.comfyui[1].values.pythonPath='F:\\\\portable\\\\python_embeded\\\\python.exe';envTest.ui.environmentDiscovery.comfyui.result.candidates[1].values.pythonPath=envTest.candidates.comfyui[1].values.pythonPath;void 0`);
-    await click(`${adopt}[data-environment-select="comfy-two"]`);
-    assert.equal(await js(`document.querySelector('#connection-python').value`),'F:\\portable\\python_embeded\\python.exe');
-    assert.equal(await js(`envTest.drawingRuntime.settings.pythonPath`),'E:\\old\\python.exe','采用前不改持久启动配置');
-    await click('#save-module-config');await wait('保存配套 Python',`envTest.drawingRuntime.settings.pythonPath==='F:\\\\portable\\\\python_embeded\\\\python.exe'`);
-    assert.equal(await js(`envTest.drawingRuntime.settings.vramMode`),'lowvram','局部保存 Python 不覆盖其它运行参数');
-    assert.equal(await js(`envTest.calls.filter(call=>call.path==='/api/modules/drawing/runtime/settings').length`),0,'环境与 Python 通过同一个配置 PUT 保存');
-    assert.equal(await js(`envTest.calls.filter(call=>call.path==='/api/modules/drawing/config').at(-1).body.runtimeSettings.pythonPath`),'F:\\portable\\python_embeded\\python.exe');
-    await fill('#connection-python','E:\\manual\\python.exe');await click('#save-module-config');await wait('手动 Python 保存',`envTest.drawingRuntime.settings.pythonPath==='E:\\\\manual\\\\python.exe'`);
-    await click(`${adopt}[data-environment-select="comfy-one"]`);
-    assert.equal(await js(`document.querySelector('#connection-python').value`),'','没有配套 Python 的候选不沿用另一安装的旧解释器');
-    checks.push('ComfyUI 配套 Python 可见采用与手动修改，显式保存到实际启动设置，保留其他参数');
-    await js(`envTest.deferRuntime=true;void 0`);await mount('comfyui',true);
-    await wait('延迟读取 Python',`typeof envTest.releaseRuntime==='function'`);
-    await fill('#connection-python','E:\\new\\python.exe');
-    await js(`envTest.deferRuntime=false;envTest.releaseRuntime();void 0`);
-    await wait('Python 初值读取完成',`!document.querySelector('#save-module-config').disabled`);
-    assert.equal(await js(`document.querySelector('#connection-python').value`),'E:\\new\\python.exe','迟到的持久设置不能覆盖手动修改');
-    await js(`envTest.deferRuntimeSave=true;void 0`);await click('#save-module-config');
-    await wait('延迟保存 Python',`typeof envTest.releaseRuntimeSave==='function'`);await fill('#connection-python','E:\\later\\python.exe');
-    await js(`envTest.deferRuntimeSave=false;envTest.releaseRuntimeSave();void 0`);
-    await wait('Python 提交后仍有修改',`document.querySelector('#config-feedback').textContent.includes('仍有新修改')`);
-    assert.equal(await js(`document.querySelector('#connection-python').value`),'E:\\later\\python.exe');
-    assert.equal(await js(`envTest.drafts.read('drawing:runtime',{}).pythonPath`),'E:\\later\\python.exe');
-    checks.push('迟到的 Python 初值和保存响应保留新输入');
-    await fill('#config-comfyPath','E:\\unsaved\\ComfyUI');await fill('#connection-python','E:\\unsaved\\python.exe');
-    await js(`envTest.beforeFailedSave=structuredClone({config:envTest.state.modules.find(item=>item.id==='drawing').config,runtime:envTest.drawingRuntime.settings});envTest.failDrawingSave=true;envTest.drafts.write('drawing:runtime',{...envTest.drafts.read('drawing:runtime',{}),vramMode:'highvram'});void 0`);
-    await click('#save-module-config');await wait('原子保存失败',`document.querySelector('#config-feedback').textContent.includes('配置保存失败')`);
-    assert.deepEqual(await js(`({config:envTest.state.modules.find(item=>item.id==='drawing').config,runtime:envTest.drawingRuntime.settings})`),await js(`envTest.beforeFailedSave`));
-    assert.equal(await js(`document.querySelector('#config-comfyPath').value`),'E:\\unsaved\\ComfyUI');
-    assert.equal(await js(`document.querySelector('#connection-python').value`),'E:\\unsaved\\python.exe');
-    await js(`envTest.failDrawingSave=false;void 0`);await click('#save-module-config');await wait('原子保存重试完成',`document.querySelector('#config-feedback').textContent==='配置已保存'`);
-    assert.equal(await js(`envTest.drafts.read('drawing:runtime',{}).vramMode`),'highvram','只核对 Python 提交，不删除其他未保存运行参数');
-    checks.push('原子保存失败保留全部草稿，重试与成功响应保留其他运行参数草稿');
-    await js(`envTest.runtimeError=true;envTest.drawingRuntime.settings.pythonPath='E:\\\\old\\\\python.exe';void 0`);await mount('comfyui',true);
-    await wait('Python 读取错误',`document.querySelector('#config-feedback').textContent.includes('无法读取 Python')&&!document.querySelector('#save-module-config').disabled`);
-    await wait('读取失败仍可采用候选',`document.querySelector('${adopt}')`);await click(`${adopt}[data-environment-select="comfy-one"]`);
-    await click('#save-module-config');await wait('读取失败后明确清空旧绑定',`envTest.drawingRuntime.settings.pythonPath===''`);
-    await js(`envTest.runtimeError=false;void 0`);
+    await mount('comfyui');await wait('启动器扫描',`document.querySelectorAll('${adopt}').length===2`);
     assert.equal(await scanCount('comfyui'),1);
     assert.equal(await js(`Boolean(document.querySelector('#discover-comfy'))`),true);
     await click('#discover-comfy');await wait('兼容原路径检测',`document.querySelector('#config-comfyPath').value==='E:\\\\normalized\\\\ComfyUI'`);
-    checks.push('ComfyUI 启动器共享检索结果并保留原目录规范化按钮');
+    checks.push('ComfyUI 启动器独立首次扫描并保留原目录规范化按钮');
 
     await js(`envTest.state.modules.find(item=>item.id==='drawing').config.serviceUrl='';void 0`);
     await mount('comfyui',true);
@@ -216,11 +161,7 @@ async function runBrowserTests() {
     assert.equal(await js(`document.querySelector('#config-serviceUrl').value`),'http://localhost:19091','两个入口保留用户指定的地址与端口');
     checks.push('空地址回填并保存本机默认；共享配置保持自定义地址和端口');
 
-    await js(`envTest.candidates.training[0].label='Next Trainer · Legacy';void 0`);
-    await mount('training');await wait('训练器候选',`document.querySelector('${adopt}')`);
-    assert.equal(await js(`document.querySelector('.environment-location strong').textContent`),'训练环境 1','旧缓存中的内部品牌不作为展示标签');
-    assert.equal(await js(`document.querySelector('${adopt}').getAttribute('aria-label')`),'采用 训练环境 1');
-    await click(adopt);
+    await mount('training');await wait('训练器候选',`document.querySelector('${adopt}')`);await click(adopt);
     assert.equal(await js(`document.querySelector('#config-trainerPath').value`),'E:\\tools\\Next-Trainer');
     assert.equal(await js(`envTest.drafts.read('module:training',{}).trainerPath`),'E:\\tools\\Next-Trainer');
     await mount('mc-skin');assert.equal(await scanCount('mc-skin'),0,'制作页不触发配置扫描');
@@ -261,7 +202,7 @@ async function runBrowserTests() {
     assert.equal(await js(`document.querySelector('[data-environment-select="managed"]').disabled`),false,'旧页面操作结束后，新页面恢复采用按钮');
     checks.push('未结束的扫描和采用操作跨页面复用，完成后恢复当前页面');
 
-    const targets=[['drawing','ComfyUI 本体'],['comfyui','ComfyUI 本体'],['training','训练环境'],['mc-skin','Python'],['mc-play','Minecraft Java'],['qq','NapCat']];
+    const targets=[['drawing','ComfyUI 本体'],['comfyui','ComfyUI 本体'],['training','Next Trainer'],['mc-skin','Python'],['mc-play','Minecraft Java'],['qq','NapCat']];
     for(const [id,name] of targets){
       await js(`envTest.candidates[${JSON.stringify(id)}]=[];envTest.defer(${JSON.stringify(id)});void 0`);
       await mount(id==='qq'?'component':id,true);
@@ -286,38 +227,26 @@ async function runBrowserTests() {
     assert.doesNotMatch(await js(`document.querySelector('#skin-runtime-status').textContent`),/Python 未就绪/);
     checks.push('全部扫描入口的加载、空结果及错误均明确组件；缺文件和 Pillow 错误显示具体原因');
 
-    await js(`envTest.candidates.companion=[{id:'airi-ready',label:'AIRI',path:'E:\\\\ready\\\\AIRI',values:{airiPath:'E:\\\\ready\\\\AIRI'},selectable:true}];envTest.issues.companion=[{name:'陪伴运行组件',path:'E:\\\\configured\\\\AIRI',status:'incomplete',detail:'已保存目录缺少 resources/app.asar',explicit:true},{name:'陪伴运行组件',path:'E:\\\\unrelated',status:'incomplete',detail:'普通扫描目录缺少入口'}];void 0`);
-    await mount('companion',true);await wait('可用陪伴候选',`document.querySelector('[data-environment-select="airi-ready"]:not([disabled])')`);
-    const companionResults=await js(`document.querySelector('[data-environment-results]').textContent`);
-    assert.match(companionResults,/已保存目录缺少 resources\/app\.asar/,'有可用候选时仍显示显式配置的错误');
-    assert.ok(companionResults.includes('E:\\configured\\AIRI'),'明确指出错误配置的路径');
-    assert.doesNotMatch(companionResults,/普通扫描目录缺少入口|unrelated/,'有可用候选时继续隐藏普通扫描噪音');
-    assert.equal(await js(`document.querySelectorAll('[data-environment-select]').length`),1,'错误配置不会伪装成可采用候选');
-    checks.push('陪伴可用候选与显式错误配置同时显示，普通扫描噪音仍隐藏');
-
     const output=process.env.AI_FUTURE_ENV_UI_OUTPUT;
     if(output){
       await js(`envTest.issues.comfyui[0].status='incomplete';envTest.issues.comfyui[0].detail='未找到 server.py';void 0`);
       mkdirSync(output,{recursive:true});await mount('comfyui',true);await wait('截图缺件',`document.querySelector('[data-environment-results]').textContent.includes('server.py')`);
       for(const theme of ['light','dark']){await js(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);await pause(70);writeFileSync(join(output,`environment-components-${theme}.png`),(await window.webContents.capturePage()).toPNG());}
       await mount('component',true);await wait('QQ 空状态截图',`document.querySelector('[data-environment-empty]')`);await pause(70);writeFileSync(join(output,'napcat-empty.png'),(await window.webContents.capturePage()).toPNG());
-      await mount('companion',true);await wait('陪伴显式配置问题截图',`document.querySelector('[data-environment-select="airi-ready"]')`);await pause(70);writeFileSync(join(output,'companion-explicit-issue.png'),(await window.webContents.capturePage()).toPNG());
     }
     assert.deepEqual(errors,[]);console.log('ENVIRONMENT_UI_RESULT '+JSON.stringify(checks));
-  }finally{await js(`envTest.controller?.abort();void 0`).catch(()=>{});window.destroy();await session.defaultSession.closeAllConnections();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  }finally{await js(`envTest.controller?.abort();void 0`).catch(()=>{});window.destroy();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
 
 if(process.argv.includes('--environment-ui-electron')){
-  runBrowserTests().then(()=>createRequire(import.meta.url)('electron').app.quit(),error=>{console.error(error.stack);createRequire(import.meta.url)('electron').app.exit(1);});
+  runBrowserTests().then(()=>createRequire(import.meta.url)('electron').app.exit(0),error=>{console.error(error.stack);createRequire(import.meta.url)('electron').app.exit(1);});
 }else{
   test('环境发现：真实 Electron DOM 中验证首次扫描、候选采用、草稿保护和模块接入',{skip:!electron,timeout:60000},async t=>{
     const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
-    const profile=await mkdtemp(join(tmpdir(),'environment-ui-'));env.AI_FUTURE_ENV_UI_PROFILE=profile;
     const child=spawn(electron,[fileURLToPath(import.meta.url),'--environment-ui-electron'],{cwd:root,env,windowsHide:true});
-    let closed=false;const closure=new Promise(done=>child.once('close',code=>{closed=true;done(code);}));
-    t.after(async()=>{if(!closed)child.kill();await closure;assert.ok(resolve(profile).startsWith(resolve(tmpdir())+sep));await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
+    t.after(()=>{if(child.exitCode===null)child.kill();});
     let output='';child.stdout.on('data',chunk=>{output+=chunk;});child.stderr.on('data',chunk=>{output+=chunk;});
-    const code=await new Promise((resolve,reject)=>{child.once('error',reject);closure.then(resolve);});
+    const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve);});
     assert.equal(code,0,output);assert.ok(output.includes('ENVIRONMENT_UI_RESULT'),output);
   });
 }

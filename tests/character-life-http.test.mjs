@@ -10,39 +10,6 @@ import { createWorkbench } from '../framework/server.mjs';
 import { invokeTool } from '../framework/character-life/tools.mjs';
 import { installCharacterPackages } from './helpers/character-packages.mjs';
 
-test('分层记忆 HTTP 概览只读不启动AI，摘要修正有版本保护，来源只能由宿主排队',async t=>{
-  const path=await mkdtemp(join(tmpdir(),'life-memory-http-'));let calls=0;
-  const app=await createWorkbench({dataDir:path,lifeOptions:{sharedAI:{complete:async()=>{calls++;return {text:'{"summary":"自动摘要"}'};}}}});
-  t.after(async()=>{await app.close();await rm(path,{recursive:true,force:true});});
-  const request=async(route,value)=>{const response=await fetch(app.url+route,{method:value===undefined?'GET':'POST',headers:value===undefined?{}:{'content-type':'application/json'},body:value===undefined?undefined:JSON.stringify(value)});return {status:response.status,value:await response.json()};};
-  const {value:{character}}=await request('/api/characters',{name:'分层记忆'}),base=`/api/characters/${character.id}/life`;
-  const overview=await request(base+'/memory/overview?moduleId=qq&conversationId=one');
-  assert.equal(overview.status,200);assert.equal(overview.value.summary,null);assert.deepEqual(overview.value.subjects,[]);assert.equal(calls,0);
-  assert.equal((await request(base+'/memory/overview?subjectKey=someone-else')).status,404);
-  const summary=await request(base+'/memory/summary',{moduleId:'qq',conversationId:'one',content:'手动摘要',revision:0});
-  assert.equal(summary.status,200);assert.equal(summary.value.summary.revision,1);
-  assert.equal((await request(base+'/memory/summary',{moduleId:'qq',conversationId:'one',content:'旧版修改',revision:0})).status,409);
-  assert.equal((await request(base+'/memory/organize',{moduleId:'qq',conversationId:'one',sources:[{input:'伪造历史'}]})).status,400);
-  assert.equal((await request(base+'/memory/organize',{moduleId:'qq',conversationId:'one'})).status,200);assert.equal(calls,0);
-  assert.equal((await request(base+'/memory/organize',{moduleId:'qq',retry:true})).status,200);
-  assert.equal((await request(base+'/memory/organize',{moduleId:'qq',retry:'yes'})).status,400);
-  const view=await request(base+'?moduleId=qq&conversationId=one');assert.equal(view.value.memoryOverview.summary.content,'手动摘要');
-});
-
-test('视觉与公开表情HTTP状态支持精简模式，临时测试不保存或泄漏密钥',async t=>{
-  const path=await mkdtemp(join(tmpdir(),'life-media-http-'));
-  const app=await createWorkbench({dataDir:path,lifeOptions:{fetchImpl:async()=>Response.json({data:[{id:'local',input_modalities:['text','image']}]})}});
-  t.after(async()=>{await app.close();await rm(path,{recursive:true,force:true});});
-  const request=async(route,value)=>{const response=await fetch(app.url+route,{method:value===undefined?'GET':'POST',headers:value===undefined?{}:{'content-type':'application/json'},body:value===undefined?undefined:JSON.stringify(value)});return {status:response.status,value:await response.json()};};
-  const {value:{character}}=await request('/api/characters',{name:'媒体角色',raw:{name:'媒体角色'}});
-  const base=`/api/characters/${character.id}/life`;
-  const state=await request(base+'/vision/status?moduleId=qq');assert.equal(state.status,200);assert.equal(state.value.native.status,'unknown');assert.equal(state.value.local.status,'disabled');
-  const catalog=await request(base+'/memes/catalog');assert.equal(catalog.status,200);assert.equal(catalog.value.count,322);assert.equal(catalog.value.stickers,undefined);
-  const tested=await request(base+'/vision/test',{media:{localVisionEnabled:true,localVisionBaseUrl:'http://localhost:50708/v1',localVisionModel:'local',localVisionKey:'private-key'}});
-  assert.equal(tested.status,200);assert.equal(tested.value.local.status,'available');assert.equal(tested.value.local.evidence,'metadata');assert.equal(JSON.stringify(tested.value).includes('private-key'),false);
-  assert.equal((await request(base)).value.settings.media.localVisionEnabled,false);
-});
-
 test('角色系统 HTTP：版本冲突、隔离文档、持久化及同源保护',async t=>{
   const path=await mkdtemp(join(tmpdir(),'life-http-'));let app=await createWorkbench({dataDir:path});
   t.after(async()=>{await app.close();await rm(path,{recursive:true,force:true});});

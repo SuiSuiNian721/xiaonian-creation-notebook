@@ -6,8 +6,9 @@ function parseLogTarget(baseURL, target) {
     const url = new URL(target, base);
     if (url.origin !== base.origin || url.username || url.password || url.pathname !== '/process-log.html' || url.hash) return null;
     const keys = [...url.searchParams.keys()];
-    if (keys.some(key => !['task','instance'].includes(key) || url.searchParams.getAll(key).length !== 1 || !UUID.test(url.searchParams.get(key)))) return null;
-    return {...(url.searchParams.has('task')?{taskId:url.searchParams.get('task')}:{}),...(url.searchParams.has('instance')?{instanceId:url.searchParams.get('instance')}:{})};
+    if (!keys.length) return {};
+    if (keys.length !== 1 || keys[0] !== 'task' || !UUID.test(url.searchParams.get('task'))) return null;
+    return {taskId:url.searchParams.get('task')};
   } catch { return null; }
 }
 
@@ -18,21 +19,19 @@ class ProcessLogWindows {
     this.onError = onError;
     this.windows = new Map();
   }
-  open({taskId,instanceId} = {}) {
+  open({taskId} = {}) {
     if (taskId !== undefined && !UUID.test(taskId)) throw new Error('日志任务标识无效。');
-    if (instanceId !== undefined && !UUID.test(instanceId)) throw new Error('日志实例标识无效。');
-    const key = (instanceId ? instanceId + ':' : '') + (taskId || 'runtime');
+    const key = taskId || 'runtime';
     const existing = this.windows.get(key);
     if (existing && !existing.isDestroyed()) {
       if (existing.isMinimized()) existing.restore();
       existing.show(); existing.focus(); return existing;
     }
     const url = new URL('/process-log.html', this.getBaseURL());
-    if (instanceId) url.searchParams.set('instance', instanceId);
     if (taskId) url.searchParams.set('task', taskId);
     const window = new this.BrowserWindow({
       width:1100, height:720, minWidth:520, minHeight:360, show:false,
-      title:'ComfyUI 日志', icon:require('node:path').join(__dirname,'../public-workbench/app.ico'), backgroundColor:'#0c0c10', autoHideMenuBar:true,
+      title:'ComfyUI 日志', backgroundColor:'#0c0c10', autoHideMenuBar:true,
       webPreferences:{contextIsolation:true, nodeIntegration:false, sandbox:true, backgroundThrottling:false},
     });
     this.windows.set(key, window);

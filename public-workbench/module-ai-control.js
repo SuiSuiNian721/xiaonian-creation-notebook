@@ -18,8 +18,7 @@ export function mountModuleAIControl(root,ctx,module){
   const panel=document.createElement('section');panel.id='module-ai-popover-'+module.id+(ctx.instanceId?'-'+ctx.instanceId:'');panel.className='panel glass ai-connection-popover';
   panel.setAttribute('popover','auto');panel.setAttribute('role','dialog');panel.setAttribute('aria-label',module.name+' AI 接入');panel.dataset.moduleAiPopover=module.id;
   panel.innerHTML=`<div class="ai-popover-bar"><button type="button" class="icon-button" data-ai-close aria-label="关闭 AI 接入">${icon('close')}</button></div><div data-ai-editor></div>`;
-  button.setAttribute('popovertarget',panel.id);button.setAttribute('aria-controls',panel.id);
-  const persona=actions.querySelector('[data-module-persona]');if(persona)persona.after(button);else actions.prepend(button);heading.append(panel);
+  button.setAttribute('popovertarget',panel.id);button.setAttribute('aria-controls',panel.id);actions.prepend(button);heading.append(panel);
   let editing;
   const position=()=>{
     if(!panel.matches(':popover-open'))return;
@@ -31,9 +30,7 @@ export function mountModuleAIControl(root,ctx,module){
     const open=event.newState==='open';button.setAttribute('aria-expanded',String(open));editing?.abort();
     if(!open){panel.querySelector('[data-ai-editor]').replaceChildren();return;}
     editing=new AbortController();const signal=editing.signal;position();
-    // Instance controls inherit their API and drafts; retain that context while scoping the editor lifetime.
-    const editorContext=Object.create(ctx);editorContext.signal=signal;
-    await mountAISettings(panel.querySelector('[data-ai-editor]'),editorContext,{moduleId:!ctx.instanceId&&module.id.startsWith('character-')?null:module.id});
+    await mountAISettings(panel.querySelector('[data-ai-editor]'),{...ctx,signal},{moduleId:!ctx.instanceId&&module.id.startsWith('character-')?null:module.id});
     if(!signal.aborted&&panel.matches(':popover-open')){position();panel.querySelector('select')?.focus();}
   },{signal:ctx.signal});
   panel.querySelector('[data-ai-close]').addEventListener('click',()=>{panel.hidePopover();button.focus();},{signal:ctx.signal});

@@ -1,6 +1,6 @@
 import { escape as e, icon, help } from './components.js';
 
-const supported = new Set(['qq','comfyui','drawing','training','mc-play','mc-skin','companion']);
+const supported = new Set(['qq','comfyui','drawing','training','mc-play','mc-skin']);
 
 // Results and in-flight requests belong to the workbench session, not a tab.
 export function mountEnvironmentDiscovery(root, ctx, {moduleId, onSelect, canSelect = () => true}) {
@@ -11,13 +11,10 @@ export function mountEnvironmentDiscovery(root, ctx, {moduleId, onSelect, canSel
     link.dataset.environmentStyle = ''; document.head.append(link);
   }
   const cache = ctx.ui.environmentDiscovery ??= {};
-  const family = moduleId === 'drawing' ? 'comfyui' : moduleId;
-  const record = cache[family] ??= {attempted:false, result:null, pending:null, error:'', selecting:false, revision:0, listeners:new Set()};
+  const record = cache[moduleId] ??= {attempted:false, result:null, pending:null, error:'', selecting:false, listeners:new Set()};
   const minecraft = moduleId === 'mc-play';
   const module = ctx.state.modules.find(item => item.id === moduleId);
   const targetName = module?.discovery?.name || module?.requirements?.join('、') || module?.name || moduleId;
-  const candidateLabel=(candidate,index)=>['training','companion'].includes(moduleId)?(moduleId==='training'?'训练环境':'陪伴运行组件')+' '+(index+1):candidate.label;
-  const issueName=issue=>moduleId==='training'?'训练环境':moduleId==='companion'?'陪伴运行组件':issue.name;
   const enabled = () => {
     const module = ctx.state.modules.find(item => item.id === moduleId);
     return Boolean(module) && module.enabled !== false;
@@ -55,16 +52,16 @@ export function mountEnvironmentDiscovery(root, ctx, {moduleId, onSelect, canSel
   function render() {
     if (!alive()) { record.listeners.delete(changed); return; }
     const candidates = record.result?.candidates || [];
-    const issues = (record.result?.issues || []).filter(issue => !candidates.some(candidate => candidate.selectable) || issue.explicit === true);
+    const issues = candidates.some(candidate => candidate.selectable) ? [] : record.result?.issues || [];
     const directory = !minecraft && record.result?.canChooseDirectory;
     find('[data-environment-results]').innerHTML = record.pending
       ? `<p class="environment-empty" role="status">正在查找${e(targetName)}…</p>`
       : candidates.length
-        ? `<ul class="environment-candidates">${candidates.map((candidate,index) => `<li class="environment-candidate"><div class="environment-location"><strong>${e(candidateLabel(candidate,index))}</strong><span class="environment-path">${e(candidate.path)}</span>${candidate.reason ? `<span class="environment-reason">${e(candidate.reason)}</span>` : ''}</div><button type="button" class="button small" data-environment-select="${e(candidate.id)}" aria-label="采用 ${e(candidateLabel(candidate,index))}">采用</button></li>`).join('')}</ul>`
+        ? `<ul class="environment-candidates">${candidates.map(candidate => `<li class="environment-candidate"><div class="environment-location"><strong>${e(candidate.label)}</strong><span class="environment-path">${e(candidate.path)}</span>${candidate.reason ? `<span class="environment-reason">${e(candidate.reason)}</span>` : ''}</div><button type="button" class="button small" data-environment-select="${e(candidate.id)}" aria-label="采用 ${e(candidate.label)}">采用</button></li>`).join('')}</ul>`
         : `<div class="environment-empty" data-environment-empty><span>${e(record.error ? targetName+'扫描未完成' : issues.length ? targetName+(issues.every(issue=>issue.status==='unreadable')?'无法完成检查':'不完整') : minecraft ? '未收到'+targetName+'公告' : '本次扫描未找到'+targetName)}</span>${directory ? `<button type="button" class="text-link" data-environment-directory aria-label="选择${e(targetName)}目录查找">${icon('folder')}选择目录查找</button>` : ''}</div>`;
     if (issues.length) {
       const list = document.createElement('ul');list.className = 'environment-candidates';
-      list.innerHTML = issues.map(issue => `<li class="environment-candidate"><div class="environment-location"><strong>${e(issueName(issue))}</strong><span class="environment-path">${e(issue.path)}</span><span class="environment-reason">${e(issue.detail)}</span></div></li>`).join('');
+      list.innerHTML = issues.map(issue => `<li class="environment-candidate"><div class="environment-location"><strong>${e(issue.name)}</strong><span class="environment-path">${e(issue.path)}</span><span class="environment-reason">${e(issue.detail)}</span></div></li>`).join('');
       find('[data-environment-results]').append(list);
     }
     if (!record.pending && (record.result?.partial || record.result?.warnings?.length)) {
@@ -77,14 +74,13 @@ export function mountEnvironmentDiscovery(root, ctx, {moduleId, onSelect, canSel
   }
   function changed(stateOnly = false) { if (stateOnly) update(); else render(); }
   const publish = (stateOnly = false) => { for (const listener of record.listeners) listener(stateOnly); };
-  async function scan(refresh = false, directory, resume = false) {
+  async function scan(refresh = false, directory) {
     if (!alive() || !enabled() || record.selecting) return;
-    if (!record.pending && (!record.attempted || refresh || resume)) {
-      record.revision++;
+    if (!record.pending && (!record.attempted || refresh)) {
       record.attempted = true; record.error = ''; record.result = null;
       record.pending = Promise.resolve().then(() => ctx.api('/api/environment/scan', {
         method:'POST', body:{moduleId, ...(refresh ? {refresh:true} : {}), ...(directory ? {directory} : {})}, timeoutMs:30000,
-      })).then(result => { record.result = result;record.error=result.error||''; }, error => { record.error = targetName+'扫描失败：'+(error.message || '请重新扫描。'); })
+      })).then(result => { record.result = result; }, error => { record.error = targetName+'扫描失败：'+(error.message || '请重新扫描。'); })
         .finally(() => { record.pending = null; publish(); });
       publish();
     } else render();
@@ -116,21 +112,6 @@ export function mountEnvironmentDiscovery(root, ctx, {moduleId, onSelect, canSel
   }, {signal:ctx.signal});
   record.listeners.add(changed);
   ctx.signal.addEventListener('abort', () => record.listeners.delete(changed), {once:true});
-  async function restore(){
-    if(record.pending)return render();
-    const revision=record.revision;
-    try{
-      const saved=await ctx.api('/api/environment/state?moduleId='+encodeURIComponent(moduleId));
-      if(!alive()||record.pending||record.revision!==revision)return;
-      if(saved.attempted){
-        record.attempted=true;record.result=saved.result;record.error=saved.error||'';
-        // A non-refresh request joins the existing scan, or reads its final cache.
-        if(saved.status==='running')return scan(false,undefined,true);
-        publish();if(!record.error)feedback(saved.stale?'配置已变化；需要更新结果时点击重新扫描。':'已载入上次检索结果，需要更新时点击重新扫描。');
-      }
-      else await scan();
-    }catch(error){if(!alive()||record.pending||record.revision!==revision)return;record.attempted=true;record.error='无法读取检索记录：'+error.message;publish();}
-  }
-  render(); void restore();
+  render(); void scan();
   return {update};
 }

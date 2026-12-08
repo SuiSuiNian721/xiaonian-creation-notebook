@@ -41,7 +41,6 @@ function browserFixture() {
       const {key} = fixture.deferred.splice(index,1)[0];
       return new Promise(resolve => fixture.pending.push({key,resolve:() => resolve(copy(value))}));
     };
-    if (path.startsWith('/api/environment/state?')) return reply({attempted:false});
     if (path === '/api/environment/scan') return reply({moduleId:body.moduleId,candidates:copy(candidates),partial:false,warnings:[],scannedAt:'2026-11-07T01:00:00Z',canChooseDirectory:true});
     if (path === '/api/environment/choose-directory') return {directory:'E:\\QQComponents',cancelled:false};
     if (path === '/state') return publicState();
@@ -59,11 +58,9 @@ function browserFixture() {
     if (path === '/connect') { state.transport.status = 'verified'; state.actualSelfId = '90001'; return publicState(); }
     if (path === '/replies/start') { state.paused = false; return publicState(); }
     if (path === '/replies/pause') { state.paused = true; return publicState(); }
-    if (path === '/disconnect') { state.transport.status = 'disconnected';state.paused = true;return publicState(); }
-    if (path === '/stop') {state.transport.status='disconnected';state.runtime.running=false;state.runtime.login={sessionId:null,status:'logged_out',qrcodeUrl:null};state.paused=true;return publicState();}
+    if (path === '/disconnect') { state.transport.status = 'disconnected'; state.runtime.running = false; state.runtime.login = {sessionId:null,status:'logged_out',qrcodeUrl:null}; state.paused = true; return publicState(); }
     if (path === '/runtime') {
       if (fixture.failRuntime) throw new Error('QQ 组件核验失败，请重新选择。');
-      if(Object.keys(body).length===1&&body.mode===state.runtime.mode)return copy(state.runtime);
       state.runtime.mode = body.mode;
       if (body.installDirectory !== undefined) {state.runtime.installation.installDirectory = body.installDirectory;state.runtime.installation.status = 'ready';}
       if (body.wsUrl !== undefined) state.runtime.external.wsUrl = body.wsUrl;
@@ -153,7 +150,7 @@ async function runBrowserTests() {
     await fill('#qq-character','alpha');
     await click('#qq-save-binding');await wait('角色绑定',`qqTest.state.binding?.characterId==='alpha'`);
     await click('#qq-save-rules');await wait('范围保存',`qqTest.state.rules.privateAllow.length===2`);
-    await js(`qqTest.state.runtime.running=true;qqTest.state.runtime.login={sessionId:'online',status:'online',accountId:'90001',nickname:'测试账号',qrcodeUrl:null};void 0`);
+    await js(`qqTest.state.runtime.login={sessionId:'online',status:'online',accountId:'90001',nickname:'测试账号',qrcodeUrl:null};void 0`);
     await click('#qq-refresh-state');await wait('可开始扮演',`!document.querySelector('#qq-start').disabled`);
     await click('#qq-start');await wait('开始扮演',`qqTest.state.paused===false`);
     assert.deepEqual(await js(`qqTest.calls.filter(call=>['/connect','/replies/start'].includes(call.path)).map(call=>call.path)`),['/connect','/replies/start']);
@@ -165,17 +162,7 @@ async function runBrowserTests() {
     assert.equal(await js(`document.querySelector('#qq-limited-confirm').hidden`),true,'基础文字模式绑定成功后收起确认');
     checks.push('先验证真实账号再开始，动态卡必须显式接受基础文字模式');
 
-    await js(`document.querySelector('#qq-external-options').open=true;void 0`);await click('#qq-save-runtime');
-    await wait('原配置保存',`document.querySelector('#qq-runtime-feedback').textContent.includes('已保存')`);
-    assert.equal(await js(`document.querySelector('#qq-transport-status').textContent`),'账号已验证','保存原配置不能假报断开');
-    if(process.env.QQ_UI_QA_DIR){mkdirSync(process.env.QQ_UI_QA_DIR,{recursive:true});writeFileSync(join(process.env.QQ_UI_QA_DIR,'managed-online.png'),(await window.webContents.capturePage()).toPNG());}
-
-    await click('#qq-disconnect');await wait('断开工作台连接',`qqTest.state.transport.status==='disconnected'`);
-    assert.equal(await js(`qqTest.state.runtime.login.status`),'online','断开后仍保留 QQ 登录');
-    assert.equal(await count('/stop'),0);
-    assert.equal(await js(`document.querySelector('#qq-disconnect').textContent`),'断开连接');
-    await click('#qq-stop');await wait('停止 QQ 后台',`qqTest.state.runtime.login.status==='logged_out'`);
-    assert.equal(await count('/stop'),1);checks.push('断开连接保留登录端，独立停止按钮结束后台 QQ');
+    await click('#qq-disconnect');await wait('断开',`qqTest.state.runtime.login.status==='logged_out'`);
     await js(`qqTest.deferPoll=true;void 0`);await click('#qq-login');
     await wait('扫码会话',`document.querySelector('#qq-qrcode').dataset.sessionId==='qr-A'`);
     await wait('旧扫码轮询已开始',`qqTest.polls.length===1`);
@@ -254,20 +241,18 @@ async function runEnvironmentTests({js,wait,click,fill,pause,checks}) {
   };
   await reset();
   await wait('自动扫描候选',`Boolean(document.querySelector(${JSON.stringify(candidate('qq-component-A'))}))`);
-  assert.equal(await js(`document.querySelector('#qq-component-directory').readOnly`),false,'未运行时允许手动填写组件路径');
+  assert.equal(await js(`document.querySelector('#qq-component-directory').readOnly`),true);
   const existing = await js(`document.querySelector('#qq-component-directory').value`);
   assert.ok(existing.endsWith('Existing'));
   assert.equal(await scanCount(),1);
   assert.equal(await runtimeCount(),0,'自动扫描不配置 QQ');
-  const manual='E:\\QQComponents\\Manual';await fill('#qq-component-directory',manual);
-  assert.equal(await js(`qqTest.ctx.drafts.read('qq:component',{}).installDirectory`),manual);
   await click('#qq-component-discovery [data-environment-rescan]');await wait('重新扫描完成',`!document.querySelector('#qq-component-discovery [data-environment-rescan]').disabled`);
-  assert.equal(await js(`document.querySelector('#qq-component-directory').value`),manual,'未选择的扫描结果不能覆盖手动路径');
+  assert.equal(await js(`document.querySelector('#qq-component-directory').value`),existing,'未选择的扫描结果不能覆盖已有位置');
   await click(candidate('qq-component-A'));
   assert.equal(await js(`document.querySelector('#qq-component-directory').value`),'E:\\QQComponents\\DetectedA');
   assert.equal(await runtimeCount(),0,'选择候选只更新草稿');
   assert.equal(await js(`qqTest.ctx.drafts.read('qq:component',{}).installDirectory`),'E:\\QQComponents\\DetectedA');
-  checks.push('受管页首次自动扫描，手动路径与候选采用均只更新草稿');
+  checks.push('受管页首次自动扫描，候选选择只更新只读位置和草稿');
 
   await js(`qqTest.failRuntime=true;void 0`);await click('#qq-save-component');
   await wait('采用失败保留草稿',`document.querySelector('#qq-feedback').textContent.includes('核验失败')`);
@@ -278,9 +263,6 @@ async function runEnvironmentTests({js,wait,click,fill,pause,checks}) {
   assert.deepEqual(await js(`qqTest.calls.filter(call=>call.path==='/runtime').at(-1).body`),{installDirectory:'E:\\QQComponents\\DetectedA',mode:'managed'});
   assert.equal(await js(`qqTest.calls.some(call=>['/connect','/login/start','/replies/start'].includes(call.path)||call.path.includes('/install'))`),false,'明确保存位置仍不启动、连接或安装');
   checks.push('明确保存才提交位置；校验失败保留草稿，不自动启动或写入令牌');
-  await fill('#qq-component-directory',manual);await click('#qq-save-component');
-  await wait('手动组件位置保存',`qqTest.state.runtime.installation.installDirectory===${JSON.stringify(manual)}`);
-  assert.equal(await js(`qqTest.calls.filter(call=>call.path==='/runtime').at(-1).body.installDirectory`),manual);
 
   await click(candidate('qq-component-B'));
   await js(`qqTest.defer('/runtime','component-save','PUT');void 0`);await click('#qq-save-component');

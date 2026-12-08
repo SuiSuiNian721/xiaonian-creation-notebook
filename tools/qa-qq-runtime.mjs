@@ -23,7 +23,7 @@ try{
   assert.equal(report.qrAvailable,true,'应能从实际运行端取得可编码的登录内容');
 }catch(error){report.error=error.message;process.exitCode=1;}
 finally{
-  try{await runtime.stop();await runtime.close();report.processStopped=!runtime.state().running;}catch(error){report.stopError=error.message;process.exitCode=1;}
+  try{await runtime.close();report.processStopped=!runtime.state().running;}catch(error){report.stopError=error.message;process.exitCode=1;}
   await writeFile(join(directory,'runtime-result.json'),JSON.stringify(report,null,2)+'\n','utf8');
 }
 console.log(JSON.stringify({...report,directory},null,2));

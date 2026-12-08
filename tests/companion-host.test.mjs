@@ -50,17 +50,3 @@ test('关闭 A 不删除 B 在 A 启动后注册的 SIGINT 监听',async()=>{
   const b=()=>{};process.on('SIGINT',b);
   try{await host.close();assert.ok(process.listeners('SIGINT').includes(b));}finally{process.removeListener('SIGINT',b);}
 });
-
-test('运行中用户资料同步更新现存窗口及后续窗口的启动资料',async()=>{
-  const {host,window}=fixture(),received=[];
-  host.bootstrap={userProfile:{displayName:'旧名字'}};
-  for(const kind of ['stage','chat']){
-    const native=window(kind);
-    native.webContents.executeJavaScript=async source=>new Script(source).runInNewContext({window:{dispatchEvent:event=>received.push({kind,...event.detail})},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}}});
-    host.windows.set(kind,native);
-  }
-  const profile={displayName:'新名字',avatar:'',identity:'',preferences:''};
-  await host.syncUserProfile(profile);
-  assert.deepEqual(host.bootstrap.userProfile,profile);
-  assert.equal(received.length,2);assert.ok(received.every(value=>value.userProfile.displayName==='新名字'));
-});

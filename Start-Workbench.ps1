@@ -1,7 +1,17 @@
 $ErrorActionPreference = 'Stop'
 $workbenchRoot = $PSScriptRoot
-$packaged = Join-Path $workbenchRoot 'dist-workbench-release\win-unpacked\小念的创作笔记.exe'
-Write-Host '正在打开小念的创作笔记…'
+$packaged = Join-Path $workbenchRoot 'dist-workbench\win-unpacked\AI未来 工作台.exe'
+$candidate = Join-Path $workbenchRoot 'dist-workbench-next\win-unpacked\AI未来 工作台.exe'
+if (Test-Path -LiteralPath $candidate) { $packaged = $candidate }
+$launcher = Join-Path $workbenchRoot 'dist-workbench-launcher\win-unpacked\AI未来 工作台.exe'
+if (Test-Path -LiteralPath $launcher) { $packaged = $launcher }
+$readable = Join-Path $workbenchRoot 'dist-workbench-launcher-readable\win-unpacked\AI未来 工作台.exe'
+if (Test-Path -LiteralPath $readable) { $packaged = $readable }
+$connections = Join-Path $workbenchRoot 'dist-workbench-connections\win-unpacked\AI未来 工作台.exe'
+if (Test-Path -LiteralPath $connections) { $packaged = $connections }
+$logs = Join-Path $workbenchRoot 'dist-workbench-logs\win-unpacked\AI未来 工作台.exe'
+if (Test-Path -LiteralPath $logs) { $packaged = $logs }
+Write-Host '正在打开 AI-未来 工作台…'
 foreach ($name in @('ELECTRON_RUN_AS_NODE', 'AI_FUTURE_WORKBENCH_QA', 'AI_FUTURE_WORKBENCH_QA_SUITE', 'AI_FUTURE_WORKBENCH_QA_DIR', 'AI_FUTURE_WORKBENCH_PROFILE_DIR')) {
     Remove-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue
 }

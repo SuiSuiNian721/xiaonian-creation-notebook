@@ -69,15 +69,6 @@ test('同一请求并发重试只建立一个任务，已占用目标或相同�
   assert.deepEqual(await readFile(f.downloads.get(a.id).target),payload);
 });
 
-test('工作流勾选多项可持久排队，仍最多两个并行下载',async t=>{
-  const f=await fixture(t,{slow:true});
-  const tasks=[];for(let index=0;index<4;index++)tasks.push(await f.downloads.start(f.input({filename:`queued-${index}.safetensors`}),{queue:true}));
-  assert.equal(f.downloads.list().length,4);assert.equal(f.downloads.active.size,2);assert.equal(f.downloads.get(tasks[3].id).status,'queued');
-  await f.downloads.pause(tasks[3].id);assert.equal(f.downloads.get(tasks[3].id).status,'paused');
-  for(const task of tasks.slice(0,3))assert.equal((await f.completed(task.id)).status,'completed');
-  assert.equal(f.requests.length,3);
-});
-
 test('暂停保留部分文件，继续发送 Range 与 If-Range 并验证最终字节',async t=>{
   const f=await fixture(t,{slow:true});const task=await f.downloads.start(f.input());
   await until(()=>f.downloads.get(task.id).downloadedBytes>0);await f.downloads.pause(task.id);

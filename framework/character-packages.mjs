@@ -63,28 +63,8 @@ export function validateCharacterPackage(moduleId,value){
 }
 
 export class CharacterPackages {
-  constructor({store,installations,libraryEnabled=()=>false}){this.store=store;this.installations=installations;this.libraryEnabled=libraryEnabled;this.epoch=store.getSetting('character.packages.epoch')??0;this.lastSignature=null;}
-  async prepare(moduleId){
-    const trusted=characterResourceCatalog[moduleId];
-    if(!trusted||!isDeepStrictEqual(this.installations.definition(moduleId),trusted))return;
-    // 仅可信的随包策略可以自动准备；定制清单和外部组件仍使用明确的安装流程。
-    while(this.enabled(moduleId)&&!this.installations.closing){
-      const ownJob=this.installations.active.get(moduleId);
-      if(ownJob){await ownJob.promise;break;}
-      const keys=['install:'+moduleId,...trusted.resources.map(resource=>'resource:'+resource.sharedKey)];
-      const sharedJobs=[...new Set(keys.map(key=>this.installations.sharedLocks?.get(key)).filter(Boolean))];
-      if(sharedJobs.length){await Promise.allSettled(sharedJobs.map(job=>job.promise));continue;}
-      const plan=this.installations.plan(moduleId,{optionalIds:[]});
-      if(!plan.canInstall)break;
-      this.installations.install(moduleId,{planId:plan.planId,optionalIds:[]});
-      this.invalidate();
-      // 由安装器完成磁盘写入、哈希校验与共享登记；失败状态保留给现有重试入口。
-      await this.installations.active.get(moduleId).promise;
-      break;
-    }
-  }
-  async prepareEnabled(){for(const moduleId of Object.keys(dependencies))await this.prepare(moduleId);}
-  signature(){return JSON.stringify({library:this.libraryEnabled(),enabled:Object.keys(dependencies).map(id=>this.enabled(id)),resources:Object.keys(packages).map(id=>{const record=this.installed(id);return [id,record?.directory??null];})});}
+  constructor({store,installations}){this.store=store;this.installations=installations;this.epoch=store.getSetting('character.packages.epoch')??0;this.lastSignature=null;}
+  signature(){return JSON.stringify({enabled:Object.keys(dependencies).map(id=>this.enabled(id)),resources:Object.keys(packages).map(id=>{const record=this.installed(id);return [id,record?.directory??null];})});}
   invalidate(){this.epoch++;this.store.setSetting('character.packages.epoch',this.epoch);this.lastSignature=this.signature();}
   revision(){const signature=this.signature();if(this.lastSignature!==null&&this.lastSignature!==signature)this.invalidate();else this.lastSignature=signature;return this.epoch;}
   installed(id){
@@ -98,7 +78,6 @@ export class CharacterPackages {
   }
   enabled(id){return this.store.module(id).enabled;}
   capabilities(){
-    if(this.libraryEnabled())return {lite:true,full:true};
     const active=Object.keys(dependencies).filter(id=>this.enabled(id));
     const qqInstance=this.store.getSetting('instance.identity')?.moduleId==='qq';
     const lite=(active.length>0||qqInstance)&&!!this.installed('role-base');
@@ -108,7 +87,6 @@ export class CharacterPackages {
   ready(moduleId){return !!dependencies[moduleId]&&this.enabled(moduleId)&&dependencies[moduleId].every(id=>!!this.installed(id));}
   require(moduleId){if(!this.ready(moduleId))throw new WorkbenchError(409,'请先在模块中安装并校验所需本机资源。');}
   policy(id){
-    if(this.libraryEnabled()&&['role-base','role-full'].includes(id))return structuredClone(packages[id].policy);
     const installed=this.installed(id);if(!installed)return null;
     // 校验过的磁盘内容是运行策略的实际来源，不以安装开关代替资源。
     try{return JSON.parse(readFileSync(packageFile(installed.directory,id),'utf8'));}catch{return null;}

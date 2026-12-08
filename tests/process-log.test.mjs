@@ -48,7 +48,6 @@ test('日志窗口同源去重、关闭可重开，关闭不执行进程控制',
   assert.equal(created.length,1); assert.equal(created[0].focused,true);
   assert.equal(created[0].options.webPreferences.nodeIntegration,false);
   assert.equal(created[0].options.webPreferences.sandbox,true);
-  assert.equal(created[0].options.icon,resolve('public-workbench/app.ico'));
   assert.equal(created[0].openHandler({url:'https://example.com'}).action,'deny');
   let prevented=false;
   created[0].webContents.emit('will-navigate',{preventDefault(){prevented=true;}},base+'/index.html');

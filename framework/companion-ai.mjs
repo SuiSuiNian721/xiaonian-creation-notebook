@@ -3,7 +3,6 @@ import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {join,resolve,sep} from 'node:path';
 import {WorkbenchError} from './contracts.mjs';
 import {characterMessages,textContent} from './character-life-adapter.mjs';
-import {userProfileText} from './user-profile.mjs';
 
 const toolSchema={type:'object',additionalProperties:false,properties:{content:{type:'string'},tool_calls:{type:'array',items:{type:'object',additionalProperties:false,properties:{name:{type:'string'},arguments:{type:'string'}},required:['name','arguments']}}},required:['content','tool_calls']};
 
@@ -56,7 +55,7 @@ async function readCompletion(response,stream,signal){
   result.choices=[...choices.values()];return result;
 }
 
-export async function completeAiriChat({sharedAI,value,character,userProfile,signal,dataDir,life,conversationId='native',sourceId,canObserve=()=>true,confirmDelivery,onActions,onObservationError=()=>{},runtimePolicy,ensureRuntime=()=>{}}){
+export async function completeAiriChat({sharedAI,value,character,signal,dataDir,life,conversationId='native',sourceId,canObserve=()=>true,confirmDelivery,onActions,onObservationError=()=>{},runtimePolicy,ensureRuntime=()=>{}}){
   ensureRuntime();
   const config=sharedAI.config('companion');
   if(!config.enabled)throw new WorkbenchError(409,'请在虚拟陪伴的 AI 接入或全局设置中启用 AI。');
@@ -64,11 +63,8 @@ export async function completeAiriChat({sharedAI,value,character,userProfile,sig
   const inputIndex=value.messages.findLastIndex(message=>message.role==='user');
   const input=inputIndex>=0?textContent(value.messages[inputIndex].content):'';
   const stableSource=sourceId||'native:'+createHash('sha256').update(JSON.stringify({conversationId,messages:value.messages.slice(0,inputIndex+1)})).digest('hex');
-  const lifeInput={character,moduleId:'companion',conversationId,userId:'owner',userName:userProfile?.displayName?.trim()||'用户',sourceId:stableSource,sourceCreatedAt:new Date(life?.clock?.()??Date.now()).toISOString(),signal};
+  const lifeInput={character,moduleId:'companion',conversationId,userId:'owner',userName:'用户',sourceId:stableSource,signal};
   if(life&&character){context=await life.context({...lifeInput,latestInput:input,history:messages});messages=characterMessages(context,messages);}
-  const profileText=userProfileText(userProfile);
-  if(profileText)messages=[{role:'system',content:profileText},...messages];
-  if(context&&profileText)context={...context,messages};
   const lite=context?.runtimeContext?.mode==='lite';
   const toolsAllowed=()=>!lite&&(!life?.full||!character||life.full(character.characterId??character.id,context?.runtimeContext?.configRevision));
   const configurationCurrent=()=>!life?.configRevision||!character||life.configRevision(character.characterId??character.id)===context?.runtimeContext?.configRevision;
@@ -98,12 +94,11 @@ export async function completeAiriChat({sharedAI,value,character,userProfile,sig
       if(output.text&&confirmDelivery&&!await confirmDelivery(output.text))return;
       if(!configurationCurrent())return;
       let actionResults;
-      const allowedActions=toolsAllowed()?output.actions:output.actions?.filter(action=>action.type==='record'&&action.voiceId);
-      if(!signal?.aborted&&allowedActions?.length&&await canObserve()&&configurationCurrent()){
-        try{actionResults=await onActions?.(allowedActions,{configRevision:context?.runtimeContext?.configRevision,canAct:()=>!signal?.aborted&&configurationCurrent()&&(toolsAllowed()||allowedActions.every(action=>action.type==='record'&&action.voiceId))});}catch(error){onObservationError(error);}
+      if(!signal?.aborted&&output.actions?.length&&await canObserve()&&toolsAllowed()&&configurationCurrent()){
+        try{actionResults=await onActions?.(output.actions,{configRevision:context?.runtimeContext?.configRevision,canAct:()=>!signal?.aborted&&toolsAllowed()&&configurationCurrent()});}catch(error){onObservationError(error);}
       }
       if(!signal?.aborted&&configurationCurrent()&&(output.text||actionResults?.some(result=>['displayed','dispatched','playing','queued'].includes(result.status)))){
-        try{life.saveConfirmedMemorySource?.(character.characterId??character.id,lifeInput,input,output.text);await life.observe({...lifeInput,input,reply:output.text,state:output.state,pending:output.pending,turnId:output.turnId});}
+        try{await life.observe({...lifeInput,input,reply:output.text,state:output.state,pending:output.pending,turnId:output.turnId});}
         catch(error){onObservationError(error);}
       }
     }};

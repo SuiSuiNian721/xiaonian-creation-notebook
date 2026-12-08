@@ -19,7 +19,6 @@ async function fixture(t, options={}) {
 async function install(app,id) {
   assert.equal((await app.api(`/api/modules/${id}/enable`,{})).status,200);
   const base=`/api/modules/${id}/resources`,plan=await app.api(base+'/plan',{optionalIds:[]});
-  if(!plan.canInstall){const state=await app.api(base);assert.equal(state.prerequisitesReady,true);return state;}
   assert.equal(plan.canInstall,true,JSON.stringify(plan));
   assert.equal((await app.api(base+'/install',{optionalIds:[],planId:plan.planId})).status,200);
   for(let i=0;i<100;i++){
@@ -33,7 +32,7 @@ async function install(app,id) {
 
 test('可选角色包默认未安装，实际写入校验并共享复用；损坏后撤销能力且允许修复',async t=>{
   const app=await fixture(t),state=await app.api('/api/state');
-  assert.equal(state.modules.length,13);
+  assert.equal(state.modules.length,12);
   for(const id of ['character-lite','character-full','companion-lite','companion']){
     assert.equal(state.modules.find(m=>m.id===id).enabled,false);
     assert.equal((await app.api(`/api/modules/${id}/resources`)).prerequisitesReady,false);
@@ -77,12 +76,10 @@ test('导出的本机安装包可校验后走同一安装任务，篡改内容�
   const app=await fixture(t),id='character-lite';
   await app.api(`/api/modules/${id}/enable`,{});
   const exported=await app.api(`/api/modules/${id}/package`);delete exported.status;delete exported.httpStatus;
-  const prepared=await app.api(`/api/modules/${id}/resources`),resource=prepared.resources[0];
-  await writeFile(join(resource.installationDirectory,resource.id,resource.version,'policy.json'),'{}','utf8');
   const plan=await app.api(`/api/modules/${id}/resources/plan`,{optionalIds:[]});
   const changed=structuredClone(exported);changed.resources[0].payload+='改动';
   assert.equal((await app.api(`/api/modules/${id}/package`,{package:changed,planId:plan.planId})).status,400);
-  assert.deepEqual((await app.api(`/api/modules/${id}/resources`)).task,prepared.task);
+  assert.equal((await app.api(`/api/modules/${id}/resources`)).task,null);
   const imported=await app.api(`/api/modules/${id}/package`,{package:exported,planId:plan.planId});assert.equal(imported.status,200);
   for(let i=0;i<100;i++){
     const state=await app.api(`/api/modules/${id}/resources`);
@@ -130,10 +127,11 @@ test('取消本机包安装不留下已验证能力，重试安装正常',async 
     ...characterPackageAdapter,
     async install(context){if(first){first=false;started();await resume;}return characterPackageAdapter.install(context);},
   }}});
-  const enabling=app.api('/api/modules/character-full/enable',{});await began;
-  const task=await app.api('/api/modules/character-full/resources');
+  await app.api('/api/modules/character-full/enable',{});
+  const plan=await app.api('/api/modules/character-full/resources/plan',{optionalIds:[]});
+  const task=await app.api('/api/modules/character-full/resources/install',{optionalIds:[],planId:plan.planId});await began;
   const canceled=await app.api('/api/modules/character-full/resources/cancel',{taskId:task.task.id});
-  assert.equal(canceled.task.status,'cancelled');release();assert.equal((await enabling).status,200);
+  assert.equal(canceled.task.status,'cancelled');release();
   await new Promise(r=>setTimeout(r,30));
   const state=await app.api('/api/modules/character-full/resources');assert.equal(state.prerequisitesReady,false);assert.ok(state.resources.every(r=>r.status!=='installed'));
   await install(app,'character-full');
@@ -201,8 +199,7 @@ test('完整版状态栏能力由已验证安装和配置版本共同撤销',asy
   const fresh=await app.api(base+'/frame',{html:'<p>重新授权</p>'});assert.equal(fresh.status,200);
   assert.equal((await fetch(app.url+fresh.url)).status,200);
   await app.api('/api/modules/companion/enable',{});
-  assert.equal((await app.api('/api/modules/companion/resources')).prerequisitesReady,true);
-  assert.equal((await app.api('/api/modules/companion/start',{})).status,503);
+  assert.equal((await app.api('/api/modules/companion/start',{})).status,409);
 });
 
 test('移除再添加角色模块不改变设置，但旧的完整观察结果永久失效',async t=>{

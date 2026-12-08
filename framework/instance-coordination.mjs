@@ -1,7 +1,6 @@
 import {realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {WorkbenchError} from './contracts.mjs';
-import {MinecraftBotCoordination} from './mc-bot-coordination.mjs';
 
 const conflict=message=>new WorkbenchError(409,message);
 const pathKey=value=>{if(!value)return '';try{return realpathSync.native(value).toLowerCase();}catch{return resolve(value).toLowerCase();}};
@@ -11,13 +10,11 @@ const sameEnvironment=(a,b)=>{const ac=a.drawing.config(),bc=b.drawing.config();
 
 /** Shared binaries may be reused; accounts, ports and destructive maintenance have explicit owners. */
 export class InstanceCoordination {
-  constructor(runtimes){this.runtimes=runtimes;this.pending=new Map();this.qqClaims=new Map();this.ports=new Map();this.minecraft=new MinecraftBotCoordination();}
-  forInstance(id){return {run:(mode,work)=>this.run(id,mode,work),claimQQ:config=>this.claimQQ(id,config),releaseQQ:()=>this.releaseQQ(id),allocatePort:allocator=>this.allocatePort(id,allocator),claimMinecraft:(settings,sessionId)=>this.minecraft.claim(id,settings,sessionId)};}
+  constructor(runtimes){this.runtimes=runtimes;this.pending=new Map();this.qqClaims=new Map();this.ports=new Map();}
+  forInstance(id){return {run:(mode,work)=>this.run(id,mode,work),claimQQ:config=>this.claimQQ(id,config),releaseQQ:()=>this.releaseQQ(id),allocatePort:allocator=>this.allocatePort(id,allocator)};}
   assertDrawing(id,mode){
     const own=this.runtimes.get(id)?.context;if(!own)return;
-    if(mode!=='stop'&&(this.pending.get(id)||[]).includes('stop'))throw conflict('当前实例正在停止 ComfyUI，请等待服务退出。');
     for(const [otherId,runtime] of this.runtimes){if(otherId===id||!sameEnvironment(own,runtime.context))continue;const other=runtime.context,active=this.pending.get(otherId)||[];
-      if(active.includes('stop'))throw conflict('另一个实例正在停止共享 ComfyUI，请等待服务退出。');
       const maintaining=active.includes('maintenance')||other.drawingManager.active||other.drawingManager.applying.size;
       if(maintaining)throw conflict('另一个实例正在维护同一 ComfyUI 环境，请等待维护完成。');
       if(mode==='maintenance'&&(active.length||activeJobs(other.drawing)||other.drawing.runtime.child||other.drawing.runtime.launchPromise))throw conflict('另一个实例仍在使用这个 ComfyUI 环境，无法同时维护。');

@@ -123,36 +123,11 @@ export function attachChatRecovery(options) {
       var elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(node.dataset.replyQueuedAt)) / 1000));
       node.textContent = Number.isFinite(elapsed) ? '已等待 ' + (elapsed < 60 ? elapsed + ' 秒' : Math.floor(elapsed / 60) + ' 分 ' + elapsed % 60 + ' 秒') : '';
     });
-    options.root.querySelectorAll('.chat-reply-progress').forEach(function (node) {
-      var elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(node.dataset.replyActivityAt)) / 1000));
-      var waiting = ['queued', 'waiting-service', 'stopping'].includes(node.dataset.replyPhase);
-      node.dataset.active = String(!waiting && Number.isFinite(elapsed) && elapsed < 30);
-      var label = node.nextElementSibling;
-      if (label && label.classList.contains('chat-reply-activity')) {
-        label.textContent = Number.isFinite(elapsed) ? '最近活动 ' + (elapsed < 60 ? elapsed + ' 秒前' : Math.floor(elapsed / 60) + ' 分 ' + elapsed % 60 + ' 秒前')
-          : node.dataset.replyPhase === 'waiting-service' ? '等待服务' : '尚未开始';
-        node.setAttribute('aria-valuetext', label.textContent);
-      }
-    });
-  }
-  function updatePendingControls(message, container) {
-    var task = message.task;
-    if (!task) return;
-    var progress = container.querySelector('.chat-reply-progress');
-    if (!progress) return;
-    progress.dataset.replyActivityAt = task.lastActivityAt || task.startedAt || '';
-    progress.dataset.replyPhase = task.phase || '';
   }
   function pendingControls(message, container) {
     var task = message.task;
     if (!task || !task.replyToAt) return;
     var scope = options.scope();
-    var progress = document.createElement('div'); progress.className = 'chat-reply-progress';
-    progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-label', '回复进度');
-    var indicator = document.createElement('span'); indicator.className = 'chat-reply-progress-indicator'; progress.appendChild(indicator);
-    var activity = document.createElement('span'); activity.className = 'chat-reply-activity';
-    container.appendChild(progress); container.appendChild(activity);
-    updatePendingControls(message, container);
     var controls = document.createElement('div'); controls.className = 'chat-reply-controls';
     var elapsed = document.createElement('span'); elapsed.dataset.replyQueuedAt = task.queuedAt || task.replyToAt;
     controls.appendChild(elapsed);
@@ -194,7 +169,7 @@ export function attachChatRecovery(options) {
   }
   var timer = setInterval(updateClocks, 1000);
   return {
-    showDeleted: showDeleted, pendingControls: pendingControls, updatePendingControls: updatePendingControls, updateClocks: updateClocks,
+    showDeleted: showDeleted, pendingControls: pendingControls, updateClocks: updateClocks,
     dispose: function () { disposed = true; clearInterval(timer); closeDialog(false); if (toast) toast.remove(); }
   };
 }

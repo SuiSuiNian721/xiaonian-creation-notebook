@@ -8,7 +8,7 @@ import type {
 import { fork } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { errorMessageFromValue } from '../../utils/error-message'
@@ -64,16 +64,13 @@ export async function executeSandboxWorker(
     let settled = false
 
     const child = fork(SANDBOX_WORKER_ENTRY_PATH, [ISOLATED_VM_ENTRY_PATH], {
-      // Windows rejects a deep explicit cwd even with a namespace prefix.
-      // Entries and permission roots are absolute, so inherit the working cwd.
-      cwd: process.platform === 'win32' && SANDBOX_SOURCE_DIRECTORY.length >= 260 ? undefined : SANDBOX_SOURCE_DIRECTORY,
+      cwd: SANDBOX_SOURCE_DIRECTORY,
       env: {},
       execArgv: [
         '--permission',
         '--allow-addons',
-        // Explicit subtrees avoid Windows MAX_PATH directory detection limits.
-        `--allow-fs-read=${join(SANDBOX_SOURCE_DIRECTORY, '*')}`,
-        `--allow-fs-read=${join(PNPM_MODULE_STORE_PATH, '*')}`,
+        `--allow-fs-read=${SANDBOX_SOURCE_DIRECTORY}`,
+        `--allow-fs-read=${PNPM_MODULE_STORE_PATH}`,
         '--disable-proto=throw',
         '--frozen-intrinsics',
         '--experimental-transform-types',

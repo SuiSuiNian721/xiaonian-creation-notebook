@@ -7,7 +7,6 @@ const {createServer}=require('node:net');
 const {EventEmitter}=require('node:events');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {nativeCharacterContext,nativeLifeActions,nativeDeliver,nativeConfirmReply}=require('./companion-life.cjs');
-const {builtinCompanionModels}=require('./companion-models.cjs');
 const {registerHost,releaseHost,createModuleHooks,createIpcScope,createEventScope,createShortcutScope}=require('./companion-isolation.cjs');
 
 async function freePort(){
@@ -43,7 +42,6 @@ class CompanionHost {
   }
   async initialize({install,dataDir,bootstrap}){
     this.install=install;this.dataDir=dataDir;this.bootstrap=bootstrap;this.serverChannelPort=await freePort();
-    this.bootstrap.builtinModels=builtinCompanionModels();
     this.rootWindow=this.getWindow();this.rootListeners=[];
     for(const event of ['focus','blur','show','hide','minimize','restore']){
       const listener=()=>{for(const window of this.windows.values())if(window.embedded&&!window.isDestroyed()){this.notifyLifecycle(window);if(['minimize','restore'].includes(event))window.emit(event);}};
@@ -57,9 +55,13 @@ class CompanionHost {
     else {channel={hostname:'127.0.0.1',authToken:randomBytes(32).toString('hex'),tlsConfig:null};fs.writeFileSync(channelFile,JSON.stringify(channel,null,2),'utf8');}
     this.bootstrap.serverChannelToken=channel.authToken||'';
     this.session=electron.session.fromPath(path.join(dataDir,'browser'));
-    const brandPath=path.join(__dirname,'../public-workbench/app-icon.png');
-    this.bootstrap.brandLogo='data:image/png;base64,'+fs.readFileSync(brandPath).toString('base64');
-    this.brandIcon=electron.nativeImage.createFromPath(brandPath).resize({width:32,height:32});
+    const mark=fs.readFileSync(path.join(__dirname,'../public-workbench/mark.svg'),'utf8');
+    this.bootstrap.brandLogo='data:image/svg+xml;base64,'+Buffer.from(mark).toString('base64');
+    const iconWindow=new electron.BrowserWindow({show:false,width:64,height:64,transparent:true,webPreferences:{offscreen:true,contextIsolation:true,sandbox:true}});
+    try{
+      await iconWindow.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<html><body style="margin:0"><style>svg{display:block;width:64px;height:64px}</style>'+mark+'</body></html>'));
+      this.brandIcon=(await iconWindow.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true})).resize({width:32,height:32});
+    }finally{iconWindow.destroy();}
     this.ipcScope=createIpcScope(electron.ipcMain,contents=>this.owns(contents));
     this.processScope=createEventScope(process);
     this.powerScope=createEventScope(electron.powerMonitor);
@@ -163,7 +165,6 @@ class CompanionHost {
     if(window.reportedFocused!==focused){window.reportedFocused=focused;window.emit?.(focused?'focus':'blur');}
   }
   async syncCharacter(character){
-    if(this.bootstrap)this.bootstrap.character=character;
     const stage=[...this.windows.values()].find(window=>window.kind==='stage'&&!window.webContents.isDestroyed());
     if(!stage)return;
     await stage.webContents.executeJavaScript(`(async()=>{
@@ -184,14 +185,6 @@ class CompanionHost {
       await cards.activateCard(id);
       if(sessions){await sessions.ensureCurrentSession();}
     })()`,true);
-    await this.publishIdentity({character:character?{id:character.id,name:character.name,avatar:character.avatar||''}:null});
-  }
-  async publishIdentity(value){
-    await Promise.all([...this.windows.values()].filter(window=>!window.webContents.isDestroyed()).map(window=>window.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('workbench:companion-identity',{detail:${JSON.stringify(value)}}));`)));
-  }
-  async syncUserProfile(profile){
-    if(this.bootstrap)this.bootstrap.userProfile=profile;
-    await this.publishIdentity({userProfile:profile});
   }
   async characterContext(){
     const stage=[...this.windows.values()].find(window=>window.kind==='stage'&&!window.webContents.isDestroyed());

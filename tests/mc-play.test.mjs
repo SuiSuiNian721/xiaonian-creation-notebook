@@ -1,21 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { WorkbenchStore } from '../framework/store.mjs';
 import { MinecraftCompanion, minecraftConnection } from '../framework/mc-play.mjs';
 import { createWorkbench } from '../framework/server.mjs';
-
-async function runtimeFixture(directory) {
-  const runtimeRoot=join(directory,'runtime-fixture');
-  // 子进程由 spawnImpl 模拟；依赖标记也放在临时目录，不依赖开发机已安装的 MC 组件。
-  for(const [name,content] of [['worker.mjs',''],['node_modules/tsx/package.json','{}'],['node_modules/isolated-vm/isolated-vm.js','']]){
-    const path=join(runtimeRoot,name);await mkdir(resolve(path,'..'),{recursive:true});await writeFile(path,content,'utf8');
-  }
-  return {runtimeRoot,nodePath:process.execPath};
-}
 
 async function fixture(t, { online = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'workbench-mc-play-'));
@@ -25,7 +16,7 @@ async function fixture(t, { online = true } = {}) {
   const children = [];
   const aiCalls = [];
   const sharedAI = { config:() => ({enabled:true}), complete:async messages => { aiCalls.push(messages); return {text:'await skip({})',usage:null}; } };
-  const runtime = new MinecraftCompanion({store,dataDir:directory,sharedAI,...await runtimeFixture(directory),spawnImpl:(_node,args,options) => {
+  const runtime = new MinecraftCompanion({store,dataDir:directory,sharedAI,spawnImpl:(_node,args,options) => {
     const child = new EventEmitter();
     child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.connected = true;
     child.sent = []; child.args = args; child.options = options;
@@ -69,17 +60,6 @@ test('连接中阻止重复启动；掉线与错误不会冒充在线', async t 
   assert.equal(runtime.state().connection.status,'connecting');
   children[0].emit('message',{type:'failure',sessionId:runtime.session.id,message:'ECONNREFUSED'});
   assert.equal(runtime.state().connection.status,'error');
-});
-
-test('运行端报错但仍存活时保留断开能力，停止后可重新连接',async t=>{
-  const {runtime,children}=await fixture(t);
-  await runtime.connect('http://127.0.0.1:17881');await new Promise(done=>setImmediate(done));
-  children[0].emit('message',{type:'failure',sessionId:runtime.session.id,message:'recoverable error'});
-  assert.equal(runtime.state().connection.status,'error');
-  assert.equal(runtime.state().connection.workerActive,true);
-  assert.equal(runtime.state().connection.canDisconnect,true);
-  await runtime.disconnect();assert.equal(runtime.state().connection.workerActive,false);
-  await runtime.connect('http://127.0.0.1:17881');assert.equal(children.length,2);
 });
 
 test('自然语言指令只投递到活动运行端，暂停通过运行端确认', async t => {
@@ -163,7 +143,7 @@ test('HTTP 接口要求启用模块，拒绝无效配置，保存和重启都不
 test('运行端模型入口拒绝未授权与过期会话，公开状态不携带令牌', async t => {
   const directory=await mkdtemp(join(tmpdir(),'workbench-minecraft-token-'));
   let child;let init;
-  const app=await createWorkbench({dataDir:directory,aiOptions:{codexRunner:async()=>({text:'await skip({})'})},minecraftOptions:{...await runtimeFixture(directory),spawnImpl:()=>{
+  const app=await createWorkbench({dataDir:directory,aiOptions:{codexRunner:async()=>({text:'await skip({})'})},minecraftOptions:{spawnImpl:()=>{
     child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.connected=true;
     child.send=(value,callback)=>{callback?.();queueMicrotask(()=>{if(value.type==='init'){init=value;child.emit('message',{type:'online',sessionId:value.sessionId,username:'TokenBot',version:'1.20.1',paused:false});}if(value.type==='disconnect'){child.connected=false;child.emit('exit',0);}});};child.kill=()=>child.emit('exit',0);return child;
   }}});
@@ -171,7 +151,7 @@ test('运行端模型入口拒绝未授权与过期会话，公开状态不携�
   async function request(path,method='GET',value,token){const response=await fetch(app.url+path,{method,headers:{...(value===undefined?{}:{'content-type':'application/json'}),...(token?{authorization:'Bearer '+token}:{})},...(value===undefined?{}:{body:JSON.stringify(value)})});return {status:response.status,value:await response.json()};}
   await request('/api/modules/mc-play/enable','POST',{});
   await request('/api/ai/config','PUT',{provider:'codex',enabled:true});
-  assert.equal((await request('/api/modules/mc-play/connect','POST',{})).status,200);await new Promise(resolveReady=>setImmediate(resolveReady));
+  await request('/api/modules/mc-play/connect','POST',{});await new Promise(resolveReady=>setImmediate(resolveReady));
   const body={messages:[{role:'user',content:'测试'}]};
   assert.equal((await request('/internal/mc-play/ai/v1/chat/completions','POST',body,'wrong')).status,403);
   assert.equal((await request('/internal/mc-play/ai/v1/chat/completions','POST',body,init.aiToken)).status,200);
@@ -186,7 +166,7 @@ test('运行端取消 HTTP 等待时会停止宿主中的模型进程',async t=>
   let init,cancelled=false,entered;const started=new Promise(done=>{entered=done;});
   const app=await createWorkbench({dataDir:directory,aiOptions:{codexRunner:({onSpawn})=>new Promise(done=>{
     onSpawn({kill(){cancelled=true;done({text:'cancelled fixture'});}});entered();
-  })},minecraftOptions:{...await runtimeFixture(directory),spawnImpl:()=>{
+  })},minecraftOptions:{spawnImpl:()=>{
     const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.connected=true;
     child.send=(value,callback)=>{callback?.();queueMicrotask(()=>{if(value.type==='init'){init=value;child.emit('message',{type:'online',sessionId:value.sessionId,paused:false});}if(value.type==='disconnect'){child.connected=false;child.emit('exit',0);}});};
     child.kill=()=>child.emit('exit',0);return child;
@@ -194,7 +174,7 @@ test('运行端取消 HTTP 等待时会停止宿主中的模型进程',async t=>
   t.after(async()=>{await app.close();assert.ok(resolve(directory).startsWith(resolve(tmpdir())+sep));await rm(directory,{recursive:true,force:true});});
   const request=(path,value,method='POST')=>fetch(app.url+path,{method,headers:{'content-type':'application/json'},body:JSON.stringify(value)});
   await request('/api/modules/mc-play/enable',{});await request('/api/ai/config',{provider:'codex',enabled:true},'PUT');
-  assert.equal((await request('/api/modules/mc-play/connect',{})).status,200);await new Promise(done=>setImmediate(done));
+  await request('/api/modules/mc-play/connect',{});await new Promise(done=>setImmediate(done));
   const caller=new AbortController();
   const pending=fetch(app.url+'/internal/mc-play/ai/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+init.aiToken},body:JSON.stringify({messages:[{role:'user',content:'测试取消'}]}),signal:caller.signal}).catch(()=>null);
   await started;caller.abort();await pending;

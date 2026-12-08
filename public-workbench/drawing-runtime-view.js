@@ -8,10 +8,9 @@ const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
 
 export async function mountRuntime(root,ctx) {
   const {signal}=ctx, key='drawing:runtime';
-  const logScope = ctx.instanceId === undefined ? '' : '?instance=' + encodeURIComponent(ctx.instanceId);
   const find=selector=>root.querySelector(selector);
   const post=(path,body={},timeoutMs=30000)=>ctx.api(API+path,{method:'POST',body,timeoutMs});
-  let state, connection, saved, diagnostics, browserError='', logBusy=false, launchBusy=false, stopBusy=false, saveBusy=false, stopTarget=null;
+  let state, connection, saved, diagnostics, browserError='', logBusy=false, launchBusy=false, stopBusy=false, saveBusy=false;
   root.innerHTML='<p class="form-feedback" role="status">正在读取 ComfyUI 启动设置…</p>';
   [state,connection]=await Promise.all([ctx.api(API+'/runtime'),ctx.api(API+'/state')]);
   if (signal.aborted) return;
@@ -20,7 +19,6 @@ export async function mountRuntime(root,ctx) {
     <div class="launcher-service-state"><span class="status-chip" id="runtime-connection"></span><span class="drawing-muted" id="runtime-current-path"></span></div>
     <div class="drawing-actions"><button type="button" class="button primary" id="runtime-launch">${icon('play')}启动 ComfyUI</button><button type="button" class="button" id="runtime-stop">停止</button><button type="button" class="button" id="runtime-open">打开 ComfyUI ${icon('arrow')}</button><button type="button" class="text-link" id="runtime-connect">连接</button><button type="button" class="text-link" id="runtime-log-jump">日志</button><button type="button" class="text-link" id="runtime-drawing">角色绘图 ${icon('arrow')}</button></div>
     <p class="form-feedback" role="status" id="runtime-feedback"></p>
-    <div id="runtime-stop-confirmation" class="drawing-stop-confirmation" role="group" aria-label="停止 ComfyUI 确认" hidden><p>停止此服务会中断当前生成，未完成的结果可能无法保存。</p><p id="runtime-stop-target" class="drawing-muted"></p><div class="drawing-actions"><button type="button" class="button" id="runtime-stop-confirm">确认停止</button><button type="button" class="button ghost" id="runtime-stop-cancel">取消</button></div></div>
   </section>
   <div class="launcher-runtime-layout"><section class="panel glass launcher-settings">
     <div class="panel-heading"><div class="heading-title"><h2>启动设置</h2>${help('修改后请保存，新设置会在下次启动 ComfyUI 时使用。保存不会自动重启正在运行的服务。','设置何时生效')}</div><div class="drawing-actions"><button type="button" class="text-link" id="runtime-defaults">恢复默认</button><button type="submit" form="drawing-runtime-form" class="button" id="runtime-save">保存设置</button></div></div>
@@ -28,7 +26,7 @@ export async function mountRuntime(root,ctx) {
     <details class="drawing-advanced"><summary>启动命令</summary><pre class="drawing-code" id="runtime-command"></pre></details>
   </section><aside class="launcher-runtime-side">
     <section class="panel glass drawing-runtime-diagnostics"><div class="panel-heading"><h2>环境诊断</h2><button type="button" class="button small" id="runtime-diagnose">${icon('activity')}检查环境</button></div><dl class="launcher-versions" id="runtime-versions" aria-label="组件版本"></dl><div id="runtime-preview-models"></div><div id="runtime-checks"><p class="drawing-muted">尚未检查</p></div><button type="button" class="text-link" id="runtime-export" hidden>${icon('download')}导出诊断</button></section>
-    <section class="panel glass drawing-runtime-log"><div class="panel-heading"><h2>启动日志</h2><div class="drawing-actions"><a class="text-link" id="runtime-log-window" href="/process-log.html${logScope}" target="_blank" rel="noopener">独立日志</a><button type="button" class="text-link" id="runtime-log-refresh">刷新</button></div></div><span class="status-chip" id="runtime-process"></span><p class="drawing-muted" id="runtime-process-detail"></p><pre class="drawing-code drawing-log" id="runtime-log" tabindex="0" aria-label="ComfyUI 启动日志">正在读取日志…</pre></section>
+    <section class="panel glass drawing-runtime-log"><div class="panel-heading"><h2>启动日志</h2><div class="drawing-actions"><a class="text-link" id="runtime-log-window" href="/process-log.html" target="_blank" rel="noopener">独立日志</a><button type="button" class="text-link" id="runtime-log-refresh">刷新</button></div></div><span class="status-chip" id="runtime-process"></span><p class="drawing-muted" id="runtime-process-detail"></p><pre class="drawing-code drawing-log" id="runtime-log" tabindex="0" aria-label="ComfyUI 启动日志">正在读取日志…</pre></section>
   </aside></div>`;
   const form=find('#drawing-runtime-form');
   const fieldNode=field=>find(`[data-runtime-field="${CSS.escape(field.key)}"]`);
@@ -42,7 +40,6 @@ export async function mountRuntime(root,ctx) {
   const dirty=()=>Object.entries(read()).some(([name,value])=>!same(value,saved[name]));
   const feedback=(message,error=false)=>{if (!signal.aborted) {const node=find('#runtime-feedback');node.textContent=message;node.className='form-feedback'+(error?' error':'');}};
   const run=(button,job)=>ctx.action(button,async()=>{try{await job();}catch(error){feedback(error.message,true);}});
-  const connectedLocally=()=>{try{const url=new URL(connection.connection?.url||ctx.state.modules.find(module=>module.id==='drawing')?.config.serviceUrl);return connection.connection?.connected&&url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)&&url.pathname==='/';}catch{return false;}};
   function updateControls() {
     if (signal.aborted) return;
     const values=read();
@@ -53,10 +50,8 @@ export async function mountRuntime(root,ctx) {
       const reset=find(`[data-runtime-reset="${CSS.escape(field.key)}"]`);
       if (reset) reset.hidden=field.enabled!==false || same(values[field.key],state.defaults[field.key]);
     }
-    find('#runtime-launch').disabled=launchBusy||stopBusy||saveBusy||!!stopTarget||dirty()||!state.command?.available||!!state.canStop;
-    find('#runtime-launch').innerHTML=icon('play')+(state.canStop?'已在运行':connection.connection?.connected?'检查并启动':'启动 ComfyUI');
-    find('#runtime-stop').disabled=launchBusy||stopBusy||!!stopTarget||!(state.canStop||connectedLocally());
-    find('#runtime-stop-confirm').disabled=stopBusy;find('#runtime-stop-cancel').disabled=stopBusy;
+    find('#runtime-launch').disabled=launchBusy||stopBusy||saveBusy||dirty()||!state.command?.available;
+    find('#runtime-stop').disabled=launchBusy||stopBusy||!state.canStop||!['starting','running'].includes(state.launch?.status);
     find('#runtime-open').disabled=!ctx.state.modules.find(module=>module.id==='drawing')?.config.serviceUrl;
   }
   function renderFields(values) {
@@ -95,8 +90,8 @@ export async function mountRuntime(root,ctx) {
     const versionMarkup=versions.map(item=>`<dt>${e(item.label)}</dt><dd>${e(item.version || '未核实')}${item.status==='stale'?'（待复查）':item.version&&item.status==='unverified'?'（未核实）':''}${help([item.source,item.detail].filter(Boolean).join('；'),item.label+'版本来源')}</dd>`).join('')+`<dt>可用后端</dt><dd>${e(state.backend?.name?.toUpperCase() || '未核实')}${state.backend?.status==='stale'?'（待复查）':state.backend?.name&&state.backend?.status==='unverified'?'（未核实）':''}${help(['这里展示环境检查发现的可用后端，实际运行设备由 ComfyUI 与启动设置决定。',state.backend?.reason].filter(Boolean).join(' '),'计算后端说明')}</dd>`;
     if(versionMarkup!==renderedVersions){find('#runtime-versions').innerHTML=versionMarkup;renderedVersions=versionMarkup;}
     const models=state.previewModels;
-    const modelMarkup=models?`<details class="drawing-advanced"><summary>预览解码器 · ${e(models.status==='available'?models.decoders.length+' 个':models.status==='missing'?'本地未找到':'未核实')}</summary><p class="drawing-preview-notice">${e(models.detail)}</p>${models.decoders?.length?`<ul>${models.decoders.map(item=>`<li>${e(item.family)} · ${e(item.name)}</li>`).join('')}</ul>`:''}<p class="drawing-preview-notice">${e(state.previewCompatibility?.detail || '需要匹配当前生成模型。')}</p></details><button type="button" class="button small" id="runtime-preview-get">获取预览解码器</button>`:'';
-    if(modelMarkup!==renderedModels){find('#runtime-preview-models').innerHTML=modelMarkup;renderedModels=modelMarkup;const get=find('#runtime-preview-get');if(get)get.onclick=event=>run(event.currentTarget,()=>ctx.openResources ? ctx.openResources({section:'downloads',previewDecoders:true}) : ctx.navigateModule('comfyui',{tab:'resources',section:'downloads',previewDecoders:true}));}
+    const modelMarkup=models?`<details class="drawing-advanced"><summary>预览解码器 · ${e(models.status==='available'?models.decoders.length+' 个':models.status==='missing'?'本地未找到':'未核实')}</summary><p class="drawing-preview-notice">${e(models.detail)}</p>${models.decoders?.length?`<ul>${models.decoders.map(item=>`<li>${e(item.family)} · ${e(item.name)}</li>`).join('')}</ul>`:''}<p class="drawing-preview-notice">${e(state.previewCompatibility?.detail || '需要匹配当前生成模型。')}</p></details>`:'';
+    if(modelMarkup!==renderedModels){find('#runtime-preview-models').innerHTML=modelMarkup;renderedModels=modelMarkup;}
     const command=state.command;
     find('#runtime-command').textContent=command?.available?['& '+quote(command.executable),...(command.args || []).map(quote)].join(' '):command?.error || '请在环境配置中选择 ComfyUI 本体。';
     find('#runtime-current-path').textContent=command?.cwd || ctx.state.modules.find(module=>module.id==='drawing')?.config.comfyPath || '尚未选择本体';
@@ -138,23 +133,17 @@ export async function mountRuntime(root,ctx) {
   find('#runtime-launch').onclick=async event=>{
     if (launchBusy||stopBusy||saveBusy||dirty()||!state.command?.available) return;
     launchBusy=true;
-    try {await run(event.currentTarget,async()=>{updateControls();const result=await post('/launch',{},35000);if(signal.aborted)return;state=await ctx.api(API+'/runtime');if(signal.aborted)return;renderState();feedback(result.logWindowError || (result.connection?.connected?'已连接正在运行的 ComfyUI。':'已请求启动，可查看日志或连接服务。'),!!result.logWindowError);await refreshLogs();});}
+    try {await run(event.currentTarget,async()=>{updateControls();const result=await post('/launch',{},35000);if(signal.aborted)return;state=await ctx.api(API+'/runtime');if(signal.aborted)return;renderState();feedback(result.logWindowError || '已请求启动，可查看日志或连接服务。',!!result.logWindowError);await refreshLogs();});}
     finally {launchBusy=false;updateControls();}
   };
   find('#runtime-stop').onclick=async event=>{
-    if(stopBusy||launchBusy||stopTarget||!(state.canStop||connectedLocally()))return;stopBusy=true;
-    try {await run(event.currentTarget,async()=>{updateControls();feedback('正在核对本机 ComfyUI 进程…');const result=await post('/runtime/stop-preview',{},35000);if(signal.aborted)return;stopTarget=result.target;find('#runtime-stop-target').textContent=`${stopTarget.scope==='external'?'外部启动的本机服务':'工作台启动的服务'} · PID ${stopTarget.pid} · ${stopTarget.executable}`;find('#runtime-stop-confirmation').hidden=false;feedback('已核对停止目标，请确认。');find('#runtime-stop-confirm').focus({preventScroll:true});});}
+    if(stopBusy||launchBusy||!state.canStop)return;stopBusy=true;
+    try {await run(event.currentTarget,async()=>{updateControls();await post('/runtime/stop',{},35000);if(signal.aborted)return;state=await ctx.api(API+'/runtime');connection={connection:{connected:false}};if(signal.aborted)return;renderState();feedback('工作台启动的 ComfyUI 已停止。');await refreshLogs();});}
     finally {stopBusy=false;updateControls();}
   };
-  find('#runtime-stop-cancel').onclick=()=>{stopTarget=null;find('#runtime-stop-confirmation').hidden=true;updateControls();find('#runtime-stop').focus({preventScroll:true});};
-  find('#runtime-stop-confirm').onclick=async event=>{
-    if(stopBusy||!stopTarget)return;const target=stopTarget;stopBusy=true;
-    try{await run(event.currentTarget,async()=>{updateControls();try{await post('/runtime/stop-confirm',{token:target.token},35000);}catch(error){if(error.status>=400&&error.status<500){stopTarget=null;find('#runtime-stop-confirmation').hidden=true;}throw error;}if(signal.aborted)return;stopTarget=null;find('#runtime-stop-confirmation').hidden=true;state=await ctx.api(API+'/runtime');connection={connection:{connected:false}};if(signal.aborted)return;renderState();feedback('ComfyUI 已停止。');await refreshLogs();});}
-    finally{stopBusy=false;updateControls();}
-  };
-  find('#runtime-connect').onclick=event=>run(event.currentTarget,async()=>{const next=await post('/connect');if(signal.aborted)return;connection=next;state=await ctx.api(API+'/runtime');if(signal.aborted)return;renderState();feedback('ComfyUI 已连接。');});
+  find('#runtime-connect').onclick=event=>run(event.currentTarget,async()=>{const next=await post('/connect');if(signal.aborted)return;connection=next;renderState();feedback('ComfyUI 已连接。');});
   find('#runtime-open').onclick=event=>run(event.currentTarget,async()=>{if(!connection.connection?.connected)connection=await post('/connect');if(signal.aborted)return;renderState();const result=await post('/open-ui');if(!signal.aborted&&!result.opened)window.open(result.url,'_blank','noopener');});
-  find('#runtime-drawing').onclick=event=>run(event.currentTarget,()=>ctx.navigateModule('drawing'));
+  find('#runtime-drawing').onclick=event=>run(event.currentTarget,async()=>{if(!ctx.state.modules.find(module=>module.id==='drawing')?.enabled){await ctx.api('/api/modules/drawing/enable',{method:'POST',body:{}});await ctx.refresh();}if(!signal.aborted)ctx.navigate('module/drawing');});
   find('#runtime-log-jump').onclick=()=>{find('#runtime-log').scrollIntoView({block:'center'});find('#runtime-log').focus({preventScroll:true});};
   find('#runtime-diagnose').onclick=event=>run(event.currentTarget,async()=>{
     find('#runtime-checks').innerHTML='<p class="form-feedback" role="status">正在检查 Python、计算设备、组件版本与预览模型…</p>';
@@ -174,7 +163,6 @@ export async function mountRuntime(root,ctx) {
       const value=(result.truncated?'…仅显示日志末尾\n':'')+(result.text || '暂无日志。');
       if(log.textContent!==value){log.textContent=value;if(atBottom)log.scrollTop=log.scrollHeight;}
       state.launch=result.launch;
-      if(typeof result.canStop==='boolean')state.canStop=result.canStop;
       if(result.connection)connection={connection:result.connection};
       renderState();
       if(result.browser?.status==='failed'&&result.browser.error!==browserError){browserError=result.browser.error;feedback(browserError,true);}

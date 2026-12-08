@@ -17,7 +17,7 @@ export function attachPersonaManager({ api, state, applyState, refreshAvatars })
       + '<form id="persona-form"><label for="persona-name">名称</label><input id="persona-name" required maxlength="60" autocomplete="off">'
       + '<label for="persona-prompt">人设</label><textarea id="persona-prompt" required maxlength="20000" rows="10" placeholder="描述助手的身份、语气和交流偏好"></textarea>'
       + '<p id="persona-feedback" role="status" aria-live="polite"></p><div class="persona-form-actions"><button type="button" id="persona-copy">复制</button><button type="button" id="persona-delete">删除</button><button type="button" id="persona-use">使用此人设</button><button type="submit" id="persona-save" class="primary">保存</button></div>'
-      + '<div id="persona-delete-confirm" hidden><p>删除此人设后无法恢复。已有对话保留；若正在使用，将切换回' + (state.personaOptions.some(item => item.id === 'neutral') ? '中性助手' : '林小汐') + '。</p><button type="button" id="persona-delete-cancel">取消</button><button type="button" id="persona-delete-final">确认删除</button></div></form></div>';
+      + '<div id="persona-delete-confirm" hidden><p>删除此人设后无法恢复。已有对话保留；若正在使用，将切换回中性助手。</p><button type="button" id="persona-delete-cancel">取消</button><button type="button" id="persona-delete-final">确认删除</button></div></form></div>';
     document.body.append(dialog);
     const find = id => dialog.querySelector('#' + id);
     const list = find('persona-list'), name = find('persona-name'), prompt = find('persona-prompt');

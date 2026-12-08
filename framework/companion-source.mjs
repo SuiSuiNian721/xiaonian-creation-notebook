@@ -29,19 +29,15 @@ export function readAiriArchiveFile(archive,path,limit=8*1024*1024) {
 }
 
 export function inspectAiriInstall(installPath=process.env.AI_FUTURE_AIRI_PATH||'E:\\AI-未来\\AIRI') {
-  let directory='',recognized=false;
   try {
-    directory=resolve(installPath);
-    const archive=join(directory,'resources','app.asar');
+    const directory=resolve(installPath),archive=join(directory,'resources','app.asar');
     const metadata=JSON.parse(readAiriArchiveFile(archive,'package.json',128*1024));
-    recognized=metadata.name==='ai.moeru.airi';
-    if(!recognized)throw new Error('此目录的应用归档不是 AIRI 陪伴运行组件。');
-    if(metadata.version!==AIRI_VERSION)throw new Error(`当前兼容组件版本 ${AIRI_VERSION}，检测到 ${metadata.version||'未知版本'}。`);
+    if(metadata.name!=='ai.moeru.airi'||metadata.version!==AIRI_VERSION)throw new Error(`当前兼容组件版本 ${AIRI_VERSION}，检测到 ${metadata.version||'未知版本'}。`);
     readAiriArchiveFile(archive,'out/renderer/index.html',128*1024);
     const source=readAiriArchiveFile(archive,'out/main/index.js').toString('utf8');
     adaptAiriMain(source,{resourcesPath:join(directory,'resources'),serverChannelPort:43101});
-    return {available:true,recognized,version:metadata.version,installPath:directory,archive,mainPath:join(archive,'out/main/index.js'),resourcesPath:join(directory,'resources')};
-  } catch(error) {return {available:false,recognized,version:null,installPath:directory,reason:'陪伴运行组件不可用：'+(error.code==='ENOENT'?'未找到运行组件，请检查安装位置。':error.message)};}
+    return {available:true,version:metadata.version,installPath:directory,archive,mainPath:join(archive,'out/main/index.js'),resourcesPath:join(directory,'resources')};
+  } catch(error) {return {available:false,version:null,reason:'陪伴运行组件不可用：'+(error.code==='ENOENT'?'未找到运行组件，请检查安装位置。':error.message)};}
 }
 
 function replaceOnce(source,needle,replacement) {

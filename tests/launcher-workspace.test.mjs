@@ -43,7 +43,7 @@ test('只启用启动器可保存共享配置与读取运行/维护，不能执�
   assert.equal((await f.api('/api/modules/comfyui/enable',{})).status,200);
   const saved=await f.api('/api/modules/comfyui/config',{values:{comfyPath:f.comfy,serviceUrl:'http://127.0.0.1:8188'}},'PUT');
   assert.equal(saved.status,200);assert.equal(saved.config.comfyPath,f.comfy);
-  const state=await f.api('/api/state');assert.equal(state.modules.length,13);
+  const state=await f.api('/api/state');assert.equal(state.modules.length,12);
   assert.deepEqual(state.modules.find(m=>m.id==='drawing').config,state.modules.find(m=>m.id==='comfyui').config);
   assert.equal(state.modules.find(m=>m.id==='drawing').enabled,false);
   assert.equal((await f.api('/api/modules/drawing/runtime')).status,200);

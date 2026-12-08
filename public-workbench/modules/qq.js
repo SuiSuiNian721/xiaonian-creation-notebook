@@ -53,7 +53,7 @@ export async function mount(root, ctx) {
     <div class="qq-navigation"><div class="module-tabs" role="tablist" aria-label="QQ 管理页面">${['connect','conversations','memories'].map(id => `<button type="button" id="qq-tab-${id}" role="tab" data-qq-tab="${id}" aria-controls="qq-panel">${tabNames[id]}</button>`).join('')}</div><div class="qq-secondary-actions"><button type="button" id="qq-tab-resources" class="button ghost small" data-qq-tab="resources">${icon('download')}资源安装</button><button type="button" id="qq-tab-events" class="button ghost small" data-qq-tab="events">${icon('activity')}运行记录</button></div></div>
     <p id="qq-feedback" class="form-feedback qq-feedback" role="status" hidden></p><section id="qq-panel" role="tabpanel"><div class="qq-loading" role="status">正在读取 QQ 状态…</div></section>`;
 
-  const lifeButton = document.createElement('button'); lifeButton.type = 'button'; lifeButton.className = 'button small'; lifeButton.id = 'qq-character-life'; lifeButton.dataset.modulePersona = '';
+  const lifeButton = document.createElement('button'); lifeButton.type = 'button'; lifeButton.className = 'button small'; lifeButton.id = 'qq-character-life';
   lifeButton.innerHTML = `${icon('person')}人设与记忆`; find('.qq-secondary-actions').prepend(lifeButton);
   lifeButton.addEventListener('click', () => openCharacterLife(ctx, {characterId:data?.binding?.characterId || null,moduleId:'qq',conversationId:selectedId || '',trigger:lifeButton}), {signal:ctx.signal});
   ctx.signal.addEventListener('abort', () => {clearTimeout(stateTimer);clearTimeout(loginTimer);clearTimeout(recordsTimer);tabController?.abort();root.classList.remove('qq-module');++loginEpoch;}, {once:true});
@@ -183,24 +183,15 @@ export async function mount(root, ctx) {
     const runtime = ctx.drafts.read('qq:runtime',{mode:data.runtime.mode,wsUrl:data.runtime.external?.wsUrl || '',accountId:data.runtime.external?.accountId || ''});
     const component = ctx.drafts.read('qq:component',{installDirectory:data.runtime.installation.installDirectory || ''});
     renderedQr = '';
-    find('#qq-panel').innerHTML = `<div class="qq-service-bar"><div class="qq-service-status"><span id="qq-transport-status" class="status-chip"></span><span id="qq-reply-status"></span></div><div class="qq-service-actions"><button type="button" id="qq-start" class="button primary">${icon('play')}开始扮演</button><button type="button" id="qq-pause" class="button">暂停扮演</button><button type="button" id="qq-disconnect" class="button ghost">断开连接</button></div></div><p id="qq-ready-note" class="qq-ready-note" hidden></p><p id="qq-runtime-error" class="form-feedback error qq-runtime-error" role="alert" hidden></p>
+    find('#qq-panel').innerHTML = `<div class="qq-service-bar"><div class="qq-service-status"><span id="qq-transport-status" class="status-chip"></span><span id="qq-reply-status"></span></div><div class="qq-service-actions"><button type="button" id="qq-start" class="button primary">${icon('play')}开始扮演</button><button type="button" id="qq-pause" class="button">暂停扮演</button><button type="button" id="qq-disconnect" class="button ghost">断开 QQ</button></div></div><p id="qq-ready-note" class="qq-ready-note" hidden></p><p id="qq-runtime-error" class="form-feedback error qq-runtime-error" role="alert" hidden></p>
       <div class="qq-connection-layout"><section class="panel glass qq-account-panel"><div class="panel-heading"><h2>QQ 账号</h2><button type="button" id="qq-refresh-state" class="button ghost small">${icon('activity')}刷新</button></div><div class="qq-account-identity"><span class="qq-account-symbol">${icon('qq')}</span><div><strong id="qq-account"></strong><span id="qq-login-status"></span></div></div><div id="qq-managed-login"><p id="qq-installation-state" class="qq-context-line"></p><div class="qq-account-actions"><button type="button" class="button primary" id="qq-prepare">${icon('download')}准备 QQ 环境</button><button type="button" class="button primary" id="qq-login">扫码登录</button></div><div id="qq-qrcode-panel" class="qq-qrcode-panel" hidden><div id="qq-qrcode" role="img" aria-label="使用手机 QQ 扫描此二维码"></div><p id="qq-code-status" role="status"></p><div class="qq-code-actions"><button type="button" class="button small" id="qq-refresh-code">刷新二维码</button><button type="button" class="button ghost small" id="qq-cancel-login">取消登录</button></div></div>
-      <details id="qq-component-options" class="qq-external-options" ${component.installDirectory ? '' : 'open'}><summary>QQ 组件</summary><form id="qq-component-form"><div class="field"><div class="field-label"><label for="qq-component-directory">组件位置</label>${help('复用经过校验的 QQ 程序包。登录和账号资料仍使用工作台的独立目录。保存位置不会启动 QQ。','QQ 组件位置说明')}</div><input id="qq-component-directory" name="installDirectory" value="${e(component.installDirectory)}" spellcheck="false" autocomplete="off"></div><div id="qq-component-discovery"></div><div class="form-actions"><p id="qq-component-feedback" class="form-feedback" role="status"></p><button type="submit" class="button" id="qq-save-component">保存组件位置</button></div></form></details></div><button type="button" class="button" id="qq-connect">验证连接</button>
+      <details id="qq-component-options" class="qq-external-options" ${component.installDirectory ? '' : 'open'}><summary>QQ 组件</summary><form id="qq-component-form"><div class="field"><div class="field-label"><label for="qq-component-directory">组件位置</label>${help('复用经过校验的 QQ 程序包。登录和账号资料仍使用工作台的独立目录。保存位置不会启动 QQ。','QQ 组件位置说明')}</div><input id="qq-component-directory" name="installDirectory" value="${e(component.installDirectory)}" readonly spellcheck="false" autocomplete="off"></div><div id="qq-component-discovery"></div><div class="form-actions"><p id="qq-component-feedback" class="form-feedback" role="status"></p><button type="submit" class="button" id="qq-save-component">保存组件位置</button></div></form></details></div><button type="button" class="button" id="qq-connect">验证连接</button>
       <details id="qq-external-options" class="qq-external-options" ${data.runtime.mode === 'external' ? 'open' : ''}><summary>已有 QQ 网关</summary><form id="qq-runtime-form"><div class="field"><div class="field-label"><label for="qq-runtime-mode">接入方式</label>${help('受管 QQ 在工作台中扫码。已有网关使用 OneBot 11 正向 WebSocket；连接后会核对机器人 QQ 号。','接入方式说明')}</div><select id="qq-runtime-mode" name="mode"><option value="managed" ${runtime.mode === 'managed' ? 'selected' : ''}>工作台扫码</option><option value="external" ${runtime.mode === 'external' ? 'selected' : ''}>已有正向网关</option></select></div><div id="qq-external-fields"><div class="field"><label for="qq-ws-url">WebSocket 地址</label><input id="qq-ws-url" name="wsUrl" value="${e(runtime.wsUrl)}" placeholder="ws://127.0.0.1:3001" maxlength="2048" autocomplete="off" spellcheck="false"></div><div class="field"><label for="qq-expected-account">机器人 QQ 号</label><input id="qq-expected-account" name="accountId" value="${e(runtime.accountId)}" inputmode="numeric" pattern="[0-9]+" maxlength="32" autocomplete="off" spellcheck="false"></div><div class="field"><label for="qq-token">访问令牌</label><input id="qq-token" name="token" type="password" maxlength="4096" autocomplete="new-password" placeholder="${data.runtime.external?.hasToken ? '已保存，留空保留' : '可选'}"></div></div><p id="qq-runtime-change-note" class="qq-context-line" hidden>保存会断开当前 QQ 连接。</p><div class="form-actions"><p id="qq-runtime-feedback" class="form-feedback" role="status"></p><button type="submit" class="button" id="qq-save-runtime">保存接入方式</button></div></form></details></section>
       <section class="panel glass qq-role-panel"><div class="panel-heading"><h2>角色与回复范围</h2>${help('只有允许名单内的 QQ 会处理消息。群聊还必须 @ 机器人。修改角色会暂停扮演；修改回复范围会取消旧回复。','回复范围说明')}</div><form id="qq-binding-form"><div class="field"><label for="qq-character">QQ 扮演角色</label><select id="qq-character" name="characterId"><option value="">未绑定角色</option>${ctx.state.characters.map(character => `<option value="${e(character.id)}" ${binding.characterId === character.id ? 'selected' : ''}>${e(character.name)} · v${e(character.revision)}</option>`).join('')}</select></div><div id="qq-binding-summary" class="qq-context-line"></div><div id="qq-limited-confirm" class="qq-limited-confirm" hidden><p id="qq-limited-message"></p><label class="qq-checkbox"><input type="checkbox" id="qq-accept-limited" ${binding.acceptLimited ? 'checked' : ''}>接受基础文字模式</label></div><div class="form-actions"><p id="qq-binding-feedback" class="form-feedback" role="status"></p><button type="submit" class="button" id="qq-save-binding">保存角色</button></div></form>
       <form id="qq-rules-form" class="qq-rules-form"><div class="qq-allow-fields"><div class="field"><div class="field-label"><label for="qq-private-allow">允许私聊的 QQ 号</label>${help('每行一个 QQ 号。留空时不处理私聊。','私聊允许名单说明')}</div><textarea id="qq-private-allow" name="privateAllow" rows="4" maxlength="6000" inputmode="numeric" spellcheck="false">${e(rules.privateAllow)}</textarea></div><div class="field"><div class="field-label"><label for="qq-group-allow">允许回复的群号</label>${help('每行一个群号。留空时不处理群聊。','群聊允许名单说明')}</div><textarea id="qq-group-allow" name="groupAllow" rows="4" maxlength="6000" inputmode="numeric" spellcheck="false">${e(rules.groupAllow)}</textarea></div></div><label class="qq-checkbox"><input type="checkbox" checked disabled>群聊仅在被 @ 时回复</label><div class="form-actions"><p id="qq-rules-feedback" class="form-feedback" role="status"></p><button type="submit" class="button" id="qq-save-rules">保存回复范围</button></div></form></section></div>`;
 
-    const stop = document.createElement('button');stop.type='button';stop.id='qq-stop';stop.className='button ghost';stop.textContent='停止 QQ';
-    find('#qq-login').after(stop);
-    const lifecycle = document.createElement('span');lifecycle.innerHTML=help('关闭工作台会暂停自动回复并保留 QQ 后台；重开后验证连接即可继续。停止 QQ 会结束登录端，账号资料会保留，下次可能需要扫码。','QQ 后台运行说明');
-    find('.qq-account-panel .panel-heading').append(lifecycle);
-    stop.addEventListener('click',event=>run(event.currentTarget,async()=>{++loginEpoch;acceptState(await api('/stop','POST',{}));}),{signal});
     find('#qq-prepare').addEventListener('click', () => selectTab('resources'), {signal});
     const componentForm = find('#qq-component-form');
-    componentForm.addEventListener('input',()=>{
-      ctx.drafts.write('qq:component',{installDirectory:componentForm.elements.installDirectory.value});
-      localFeedback('#qq-component-feedback','组件位置尚未保存');updateStatus();
-    },{signal});
     componentForm.addEventListener('submit', event => {
       event.preventDefault();
       if (!canConfigureComponent()) return;
@@ -212,7 +203,7 @@ export async function mount(root, ctx) {
         const saved = {installDirectory:value.installation.installDirectory || snapshot.installDirectory};
         ctx.drafts.reconcile('qq:component',snapshot,saved);
         if (!live()) return;
-        if (data.runtime.mode === 'managed') {++loginEpoch;acceptRuntime(value);await readState();}
+        if (data.runtime.mode === 'managed') {++loginEpoch;acceptRuntime(value);data.paused = true;data.transport = {status:'disconnected'};}
         if (signal.aborted || componentForm !== find('#qq-component-form')) return;
         if (componentForm.elements.installDirectory.value === snapshot.installDirectory) componentForm.elements.installDirectory.value = saved.installDirectory;
         localFeedback('#qq-component-feedback',componentForm.elements.installDirectory.value === saved.installDirectory ? '组件位置已保存' : '已保存，新的组件位置尚未保存');
@@ -287,7 +278,7 @@ export async function mount(root, ctx) {
       event.preventDefault();const snapshot = runtimeValues();const token = runtimeForm.elements.token.value;
       void run(find('#qq-save-runtime'),async () => {
         const body = snapshot.mode === 'external' ? {...snapshot,...(token ? {token} : {})} : {mode:'managed'};
-        const value = await api('/runtime','PUT',body);++loginEpoch;acceptRuntime(value);await readState();
+        const value = await api('/runtime','PUT',body);++loginEpoch;acceptRuntime(value);data.paused = true;data.transport = {status:'disconnected'};
         ctx.drafts.reconcile('qq:runtime',snapshot,{mode:value.mode,wsUrl:value.external.wsUrl || '',accountId:value.external.accountId || ''});
         if (!signal.aborted) {if (runtimeForm.elements.token.value === token) runtimeForm.elements.token.value = '';runtimeForm.elements.token.placeholder = value.external.hasToken ? '已保存，留空保留' : '可选';localFeedback('#qq-runtime-feedback','接入方式已保存');}
         updateStatus();
@@ -312,16 +303,13 @@ export async function mount(root, ctx) {
     find('#qq-ready-note').textContent = note;find('#qq-ready-note').hidden = !note;
     find('#qq-start').disabled = operation || !data.paused || !canConnect || !data.binding || !hasRange || !data.aiEnabled || dirty || ['connecting','reconnecting'].includes(data.transport.status);
     find('#qq-pause').disabled = operation || data.paused;
-    find('#qq-disconnect').disabled = operation || data.transport.status === 'disconnected';
-    find('#qq-stop').disabled = operation || !runtime.running;
+    find('#qq-disconnect').disabled = operation || (!runtime.running && data.transport.status === 'disconnected');
     find('#qq-connect').hidden = verified || !canConnect;find('#qq-connect').disabled = operation || ['connecting','reconnecting'].includes(data.transport.status);
     find('#qq-managed-login').hidden = !managed;
     find('#qq-save-component').disabled = operation || !canConfigureComponent() || !find('#qq-component-directory').value.trim() || find('#qq-component-directory').value === (runtime.installation.installDirectory || '');
-    find('#qq-component-directory').disabled = operation || !canConfigureComponent();
     updateComponentDiscovery();
     find('#qq-prepare').hidden = ready;find('#qq-prepare').disabled = operation;
     find('#qq-login').hidden = !ready || login.status === 'online' || waiting;find('#qq-login').disabled = operation;
-    find('#qq-login').textContent = runtime.running ? '接回 QQ' : '扫码登录';
     find('#qq-installation-state').hidden = ready;
     find('#qq-installation-state').textContent = {missing:'未配置 NapCat QQ 独立运行端',downloading:'正在下载 NapCat QQ 运行端',extracting:'正在解压 NapCat QQ 运行端',error:'NapCat QQ 运行端准备失败'}[runtime.installation.status] || '';
     find('#qq-qrcode-panel').hidden = !waiting;
@@ -340,7 +328,6 @@ export async function mount(root, ctx) {
     find('#qq-binding-summary').hidden = !data.binding;
     find('#qq-limited-confirm').hidden = !limitedNotice;
     find('#qq-limited-message').textContent = limitedNotice;
-    find('#qq-runtime-change-note').textContent = managed && runtime.running ? '修改接入方式会停止 QQ 后台，账号资料保留。' : '修改接入方式会断开当前连接。';
     find('#qq-runtime-change-note').hidden = !runtime.running && data.transport.status === 'disconnected';
     for (const id of ['qq-save-binding','qq-save-rules','qq-save-runtime','qq-refresh-state']) find(`#${id}`).disabled = operation;
   }

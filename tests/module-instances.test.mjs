@@ -136,8 +136,6 @@ test('复制停止实例的人设保留声明初值与规则，不复制秘密�
   assert.equal(imported.status,200);const id=imported.character.id,context=app.context.instanceManager.context(a.id);
   context.life.data.put(id,'settings',{id:'settings',value:{variableUpdates:{enabled:true,rules:[{id:'rule',initial:2}]},memory:{embedding:{apiKey:'embedding-secret'}},tools:[{headers:{Authorization:'secret'},url:'https://example.test/tool?token=secret'}]}});
   context.life.data.put(id,'memory',{content:'不要复制记忆'});context.life.data.put(id,'state',{id:'shared',variables:{relationship:99}});
-  const memoryRuntimeKinds=['memory-subject','memory-summary','memory-job','memory-covered','memory-clock','memory-tombstone','companion-chat'];
-  for(const kind of memoryRuntimeKinds)context.life.data.put(id,kind,{id:'runtime-'+kind,content:'不随人设复制的记忆进展'});
   context.life.data.put(id,'tool',{id:'tool-example',url:'https://example.test/tool?token=secret',headers:{Authorization:'tool-secret'},enabled:true});
   await api('/api/instances/'+a.id+'/stop',{});
   assert.equal((await api('/api/instances/'+a.id)).instance.personaId,id);
@@ -147,47 +145,8 @@ test('复制停止实例的人设保留声明初值与规则，不复制秘密�
   assert.equal(settings.value.variableUpdates.rules[0].initial,2);assert.ok(!JSON.stringify(settings).includes('secret'));assert.equal(copied.character.raw.extensions.stat_data,undefined);
   const tool=target.life.data.list(copied.character.id,'tool')[0];assert.equal(tool.id,'tool-example');assert.equal(tool.headers,undefined);assert.ok(!tool.url.includes('secret'));
   assert.equal(target.life.data.list(copied.character.id,'memory').length,0);assert.equal(target.life.data.list(copied.character.id,'state').length,0);
-  for(const kind of memoryRuntimeKinds)assert.equal(target.life.data.list(copied.character.id,kind).length,0);
-  const exported=await api('/api/instances/'+a.id+'/export-persona',{characterId:id});
-  for(const kind of ['memory',...memoryRuntimeKinds])assert.equal(app.context.life.data.list(exported.character.id,kind).length,0);
   assert.equal(target.ensureQQ().binding.characterId,copied.character.id);
   assert.equal((await api('/api/instances/'+a.id)).instance.status,'stopped');
-});
-
-test('视觉密钥不随实例复制或导出再导入，服务地址和模型声明保留',async t=>{
-  const {api,app}=await fixture(t);
-  const a=(await api('/api/instances',{moduleId:'qq'})).instance,b=(await api('/api/instances',{moduleId:'qq'})).instance;
-  const imported=await api('/api/instances/'+a.id+'/persona',{source:'import',bundle:{name:'视觉角色'}});
-  assert.equal(imported.status,200);const source=app.context.instanceManager.context(a.id),id=imported.character.id;
-  const declaration={localVisionEnabled:true,localVisionBaseUrl:'http://127.0.0.1:50708/v1',localVisionModel:'local-vision',localVisionKey:'fixture-private-key'};
-  source.life.configure(id,{media:declaration});
-  const check=(life,characterId)=>{
-    const media=life.data.list(characterId,'settings')[0].value.media;
-    assert.equal(Object.hasOwn(media,'localVisionKey'),false);
-    assert.equal(media.localVisionBaseUrl,declaration.localVisionBaseUrl);assert.equal(media.localVisionModel,declaration.localVisionModel);
-    assert.equal(life.config(characterId).media.localVisionKey,'');
-  };
-  await api('/api/instances/'+a.id+'/stop',{});
-  const copied=await api('/api/instances/'+b.id+'/persona',{source:'instance',sourceInstanceId:a.id});
-  assert.equal(copied.status,200);check(app.context.instanceManager.context(b.id).life,copied.character.id);
-  const exported=await api('/api/instances/'+a.id+'/export-persona',{characterId:id});
-  assert.equal(exported.status,200);check(app.context.life,exported.character.id);
-  const reimported=await api('/api/instances/'+b.id+'/persona',{source:'library',characterId:exported.character.id});
-  assert.equal(reimported.status,200);check(app.context.instanceManager.context(b.id).life,reimported.character.id);
-});
-
-test('旧实例迁移同样剔除视觉密钥，保留声明配置和源资料',async t=>{
-  const {api,app,dataDir}=await fixture(t);await api('/api/modules/qq/enable',{});
-  const character=(await api('/api/characters',{name:'旧视觉角色'})).character;
-  const qq=new QQStore(dataDir);qq.saveBinding(parseQQCharacter(character));qq.close();
-  const declaration={localVisionEnabled:true,localVisionBaseUrl:'http://127.0.0.1:50708/v1',localVisionModel:'local-vision',localVisionKey:'fixture-private-key'};
-  app.context.life.configure(character.id,{media:declaration});
-  const migrated=await api('/api/instances/migrate-legacy',{});assert.equal(migrated.status,200);
-  const instance=migrated.instances.find(item=>item.moduleId==='qq');await api('/api/instances/'+instance.id+'/start',{});
-  const life=app.context.instanceManager.context(instance.id).life,media=life.data.list(character.id,'settings')[0].value.media;
-  assert.equal(Object.hasOwn(media,'localVisionKey'),false);assert.equal(life.config(character.id).media.localVisionKey,'');
-  assert.equal(media.localVisionBaseUrl,declaration.localVisionBaseUrl);assert.equal(media.localVisionModel,declaration.localVisionModel);
-  assert.equal(app.context.life.config(character.id).media.localVisionKey,declaration.localVisionKey);
 });
 
 test('共享安装只写入一次且文件损坏使所有实例失效',async t=>{
@@ -249,15 +208,6 @@ test('共享 ComfyUI 在提交期间阻止维护，同一 QQ 账号/端口不能
   assert.equal(await coordination.allocatePort('a',async()=>31000),31000);await assert.rejects(coordination.allocatePort('b',async()=>31000),/独立端口/);
 });
 
-test('共享 ComfyUI 停止期间阻止本实例和其他实例重新提交或启动',async()=>{
-  const context=url=>({drawing:{config:()=>({serviceUrl:url}),jobs:()=>[],runtime:{}},drawingManager:{active:null,applying:new Map()}});
-  const coordination=new InstanceCoordination(new Map([['a',{context:context('http://127.0.0.1:8188')}],['b',{context:context('http://localhost:8188')}],['c',{context:context('http://127.0.0.1:8288')}]]));
-  let release;const stopping=coordination.run('a','stop',()=>new Promise(done=>{release=done;}));
-  try{for(const id of ['a','b'])for(const mode of ['drawing','launch','maintenance'])await assert.rejects(coordination.run(id,mode,async()=>{}),/正在停止/);await coordination.run('c','drawing',async()=>{});}
-  finally{release();await stopping;}
-  await coordination.run('b','drawing',async()=>{});
-});
-
 test('两个 HTTP QQ 实例并行使用模拟网关，A 停止后迟到生成不会写入 B 或外发',async t=>{
   const gateways=new Map();let index=0;
   const {api,app}=await fixture(t,{instanceOptionsFactory:({instanceId})=>{
@@ -293,17 +243,6 @@ test('两个 HTTP QQ 实例并行使用模拟网关，A 停止后迟到生成不
   const messages=await api('/instances/'+b.id+'/api/modules/qq/conversations/'+conversations.conversations[0].id+'/messages');
   assert.deepEqual(messages.messages.map(x=>x.content),['B 的输入','B 的回复']);
   assert.equal((await api('/instances/'+b.id+'/api/modules/qq/state')).transport.status,'verified');
-});
-
-test('停止 QQ 后台暂时失败时实例仍可管理，第二次停止会重新尝试',async t=>{
-  let stops=0,closes=0;
-  const runtime={state:()=>({mode:'managed',running:true,installation:{status:'ready'},login:{status:'online',accountId:'70001'},external:{}}),stop:async()=>{if(++stops===1)throw new Error('fixture transient IPC timeout');},close:async()=>{closes++;}};
-  const {api}=await fixture(t,{instanceOptionsFactory:()=>({qqOptions:{runtime}})});
-  const instance=(await api('/api/instances',{moduleId:'qq'})).instance;
-  assert.equal((await api('/api/instances/'+instance.id+'/stop',{})).status,500);
-  assert.equal((await api('/instances/'+instance.id+'/api/modules/qq/state')).status,200,'失败后仍能管理原实例');
-  assert.equal((await api('/api/instances/'+instance.id+'/stop',{})).status,200);
-  assert.equal(stops,2);assert.equal(closes,1);
 });
 
 test('迁移提交失败回滚注册表与候选目录，原始数据库仍可读取和重试',async t=>{

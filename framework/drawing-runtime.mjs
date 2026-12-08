@@ -175,9 +175,8 @@ export class DrawingRuntime {
     this.ensureOpen(); const settings = this.settings(); let command;
     try { command = await this.command(); } catch (error) { command = { available: false, error: error.message }; }
     const [capabilities, previewModels, workbenchVersion] = await Promise.all([this.capabilities(), inspectPreviewModels(this.store.module('drawing').config.comfyPath), inspectWorkbenchVersion()]);
-    return { settings, defaults: runtimeDefaults(), fields: runtimeFields(settings, capabilities), capabilities, versions: [workbenchVersion, ...environmentVersions(capabilities)], backend: backendState(capabilities), previewModels, previewCompatibility: previewCompatibility(previewModels), ...this.controlState(), command };
+    return { settings, defaults: runtimeDefaults(), fields: runtimeFields(settings, capabilities), capabilities, versions: [workbenchVersion, ...environmentVersions(capabilities)], backend: backendState(capabilities), previewModels, previewCompatibility: previewCompatibility(previewModels), canStop: Boolean(this.child && this.child.exitCode == null && this.child.signalCode == null), launch: this.launchRecord, command };
   }
-  controlState() { return { canStop: Boolean(this.child && this.child.exitCode == null && this.child.signalCode == null), launch: this.launchRecord }; }
   record(value) { this.launchRecord = value; if (!this.closed) this.store.setSetting('drawing.launch', value); }
   launch(configRevision = this.store.module('drawing').configRevision) {
     this.ensureOpen();
@@ -260,8 +259,8 @@ export class DrawingRuntime {
       let content = bytes.subarray(0, result.bytesRead);
       // A byte-limited tail can start in the middle of a UTF-8 character.
       if (size > LOG_LIMIT) { let offset = 0; while (offset < 3 && (content[offset] & 0xc0) === 0x80) offset++; content = content.subarray(offset); }
-      return { text: content.toString('utf8'), truncated: size > LOG_LIMIT, ...this.controlState() };
-    } catch (error) { if (error.code === 'ENOENT') return { text: '', truncated: false, ...this.controlState() }; throw error; }
+      return { text: content.toString('utf8'), truncated: size > LOG_LIMIT, launch: this.launchRecord };
+    } catch (error) { if (error.code === 'ENOENT') return { text: '', truncated: false, launch: this.launchRecord }; throw error; }
     finally { await file?.close(); }
   }
   diagnose() {

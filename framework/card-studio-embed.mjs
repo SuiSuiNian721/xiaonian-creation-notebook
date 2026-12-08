@@ -1,13 +1,6 @@
 // Keep the imported editor intact; this adapter owns the workbench URL and theme contract.
 function installWorkbenchTransport(prefix) {
-  const instancePrefix = prefix.replace(/\/card-studio$/, '');
-  const scoped = value => {
-    if (typeof value !== 'string') return value;
-    if (value.startsWith('/api/')) return prefix + value;
-    // 实例代理会为 JSON 中的动态链接加实例前缀，仍需补上角色卡子服务路径。
-    if (instancePrefix && value.startsWith(instancePrefix + '/api/')) return prefix + value.slice(instancePrefix.length);
-    return value;
-  };
+  const scoped = value => typeof value === 'string' && value.startsWith('/api/') ? prefix + value : value;
   const originalFetch = window.fetch.bind(window);
   window.fetch = async function (input, options) {
     const target = scoped(input);
@@ -19,7 +12,6 @@ function installWorkbenchTransport(prefix) {
         const value = await originalJson();
         for (const id of Object.keys(value)) {
           if (value[id]?.url?.startsWith('/api/chat-avatar/')) value[id].url = scoped(value[id].url);
-          else if (instancePrefix && value[id]?.url?.startsWith(instancePrefix+'/api/chat-avatar/')) value[id].url = scoped(value[id].url.slice(instancePrefix.length));
         }
         return value;
       };
@@ -34,20 +26,6 @@ function installWorkbenchTransport(prefix) {
 
 function connectWorkbench() {
   const parentDocument = window.parent.document;
-  window.__workbenchSaveUserAvatar = async function (body) {
-    const avatar = body.reset ? '' : 'data:' + body.mimeType + ';base64,' + body.base64;
-    const response = await window.parent.fetch('/api/user-profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ avatar }) });
-    const value = await response.json();
-    if (!response.ok) throw new Error(value.error || '用户头像保存失败');
-    window.parent.dispatchEvent(new window.parent.CustomEvent('workbench:user-profile-changed', { detail: value.profile }));
-    return api('GET', '/api/chat-avatars');
-  };
-  const refreshUserProfile = () => {
-    api('GET', '/api/chat-avatars').then(mapping => { chatAvatars = mapping; window.__refreshChatAvatars?.(); })
-      .catch(error => log('用户头像刷新失败：' + error.message, 'warn'));
-  };
-  window.parent.addEventListener('workbench:user-profile-changed', refreshUserProfile);
-  window.addEventListener('pagehide', () => window.parent.removeEventListener('workbench:user-profile-changed', refreshUserProfile), { once: true });
   document.addEventListener('keydown',event=>{
     if(window.parent.__workbenchHelpKey?.(event))return;
     window.parent.__workbenchImmersionKey?.(event);

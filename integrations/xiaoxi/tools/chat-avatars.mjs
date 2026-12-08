@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { isCustomPersonaId, listPersonas, personaById } from './personas.mjs';
-import { readUserProfile } from './user-profile.mjs';
 
 export const MAX_AVATAR_BYTES = 4 * 1024 * 1024;
 const AVATARS = Object.freeze({ user: '你', neutral: '助', xiaoxi: '汐', momo: '茉' });
@@ -83,17 +82,6 @@ function readImage(file, expectedExtension) {
 
 export function readChatAvatar(root, id) {
   if (!checkedId(id, root, true)) return null;
-  if (id === 'user') {
-    const profile = readUserProfile(root);
-    if (profile.managed) {
-      if (!profile.avatar) return null;
-      const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(profile.avatar);
-      if (!match) throw avatarError('工作台用户头像格式无效');
-      const data = Buffer.from(match[2], 'base64');
-      if (data.length > MAX_AVATAR_BYTES || FORMATS[imageFormat(data)] !== match[1]) throw avatarError('工作台用户头像格式或大小无效');
-      return { data, mimeType: match[1] };
-    }
-  }
   const files = avatarFiles(root, id);
   for (const { file, extension } of files) {
     const image = readImage(file, extension);
@@ -104,14 +92,12 @@ export function readChatAvatar(root, id) {
 }
 
 export function readChatAvatars(root) {
-  const profile = readUserProfile(root);
   const labels = { ...AVATARS, ...Object.fromEntries(listPersonas(root, { includePrompts: false }).filter(persona => !persona.builtin)
     .map(persona => [persona.id, Array.from(persona.name)[0] || '助'])) };
   return Object.fromEntries(Object.entries(labels).map(([id, label]) => {
     const image = readChatAvatar(root, id);
     const version = image ? crypto.createHash('sha256').update(image.data).digest('hex').slice(0, 16) : '';
-    return [id, { label: id === 'user' && profile.managed ? Array.from(profile.displayName)[0] || '你' : label,
-      url: version ? '/api/chat-avatar/' + id + '?v=' + version : '', ...(id === 'user' && profile.managed ? { name: profile.displayName } : {}) }];
+    return [id, { label, url: version ? '/api/chat-avatar/' + id + '?v=' + version : '' }];
   }));
 }
 

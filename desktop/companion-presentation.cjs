@@ -2,17 +2,8 @@
 // character cards and user model files are never rewritten.
 function installCompanionPresentation(config){
   const preset=id=>typeof id==='string'&&id.startsWith('preset-');
-  const builtinModels=config.builtinModels||[];
   const previous=localStorage.getItem('settings/stage/model');
-  const managesSelection=config.kind==='stage';
-  const initialBuiltin=managesSelection?(builtinModels.find(model=>model.id===previous)||((previous===null||preset(previous))?builtinModels[0]:null)):null;
-  if(managesSelection&&(previous===null||preset(previous)||initialBuiltin))localStorage.setItem('settings/stage/model','');
-  if(initialBuiltin?.initialView&&previous===null){
-    for(const [key,value] of Object.entries(initialBuiltin.initialView)){
-      const storageKey='settings/live2d/'+key;
-      if(localStorage.getItem(storageKey)===null)localStorage.setItem(storageKey,JSON.stringify(value));
-    }
-  }
+  if(previous===null||preset(previous))localStorage.setItem('settings/stage/model','');
   const copy=new Map([
     ['Audio Input Device','麦克风'],['Select the audio input device for your hearing module.','选择用于语音输入的麦克风。'],
     ['Auto-send Settings','自动发送'],['Configure automatic sending of transcribed text to chat','设置识别文字后的发送方式。'],['Auto-send transcribed text','自动发送识别文字'],
@@ -55,15 +46,13 @@ function installCompanionPresentation(config){
     if(!models||!stage||!selection)return;
     installed=true;
     const lookup=models.getDisplayModel.bind(models);
-    models.getDisplayModel=id=>preset(id)?Promise.resolve(undefined):builtinModels.some(model=>model.id===id)?Promise.resolve(builtinModels.find(model=>model.id===id)):lookup(id);
+    models.getDisplayModel=id=>preset(id)?Promise.resolve(undefined):lookup(id);
     let enforcing=false,lastReport='';
     const enforce=()=>{
       if(enforcing)return;enforcing=true;
       try{
         if(models.displayModels.some(model=>preset(model.id)))models.displayModels=models.displayModels.filter(model=>!preset(model.id));
-        const missing=builtinModels.filter(model=>!models.displayModels.some(item=>item.id===model.id));
-        if(missing.length)models.displayModels=[...models.displayModels,...missing];
-        if(managesSelection&&preset(selection.selected))selection.selected='';
+        if(preset(selection.selected))selection.selected='';
         const model=stage.stageModelSelectedDisplayModel;
         const available=!!selection.selected&&!preset(selection.selected)&&model?.id===selection.selected&&!!stage.stageModelSelectedUrl&&stage.stageModelRenderer!=='disabled';
         const state={available,id:available?String(model.id):null,name:available?String(model.name||'角色模型'):''};
@@ -72,7 +61,6 @@ function installCompanionPresentation(config){
       }finally{enforcing=false;}
     };
     for(const store of [models,stage,selection])store.$subscribe(enforce,{flush:'sync',detached:true});
-    if(initialBuiltin)selection.selected=initialBuiltin.id;
     enforce();
   };
   const schedule=()=>{if(!scheduled){scheduled=true;queueMicrotask(refresh);}};

@@ -58,14 +58,6 @@ test('缺少 AIRI 安装时返回实际不可用状态',()=>{
   assert.match(state.reason,/陪伴|运行组件/);
 });
 
-test('安装位置不可用时仍返回实际检查路径，供手动修正',()=>{
-  const path=resolve('Z:/missing-airi');
-  const state=source.inspectAiriInstall(path);
-  assert.equal(state.available,false);
-  assert.equal(state.installPath,path);
-  assert.equal(source.inspectAiriInstall(null).available,false);
-});
-
 async function fixture(t,options={}){
   assert.equal(typeof runtime.Companion,'function');
   const directory=await mkdtemp(join(tmpdir(),'ai-future-companion-test-'));

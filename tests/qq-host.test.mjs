@@ -45,9 +45,3 @@ test('QQ 固定组件通过宿主安装器形成可确认安装计划',async t=>
   const state=await f.api('/api/modules/qq/resources');assert.equal(state.resources[0].status,'available');
   const plan=await f.api('/api/modules/qq/resources/plan',{optionalIds:[]});assert.equal(plan.canInstall,true);assert.equal(plan.downloadBytes,124162399);assert.equal(f.calls,0);
 });
-
-test('断开连接保留登录端，明确停止接口才停止 QQ',async t=>{
-  const f=await fixture(t);await f.api('/api/modules/qq/enable',{});
-  assert.equal((await f.api('/api/modules/qq/disconnect',{})).status,200);assert.equal(f.stopped,0);
-  assert.equal((await f.api('/api/modules/qq/stop',{})).status,200);assert.equal(f.stopped,1);
-});

@@ -59,8 +59,7 @@ function readMcpNames({cli,cwd,env,spawnProcess,signal,configTimeoutMs}){
 // 只隔离工作台自身的文本/视觉推理进程；外部客户端连接的绘图 MCP 仍由工作台提供。
 export async function runWorkbenchCodex({signal,policy,configTimeoutMs=10000,...options}){
   if(signal?.aborted)throw cancelled();
-  if(policy==='chat-only'&&options.images?.length)throw new Error('QQ 纯文本策略只接受文字对话。');
-  if(policy==='chat-only'||policy==='chat-only-vision')return runQQTextCodex({...options,signal});
+  if(policy==='chat-only')return runQQTextCodex({...options,signal});
   if(policy!==undefined)throw new Error('不支持的 AI 执行策略。');
   const started=performance.now(),spawnProcess=options.spawnProcess||spawn;
   const names=await readMcpNames({cli:options.cli||'codex',cwd:options.cwd,env:options.env||process.env,spawnProcess,signal,configTimeoutMs:Math.min(configTimeoutMs,options.timeoutMs??configTimeoutMs)});

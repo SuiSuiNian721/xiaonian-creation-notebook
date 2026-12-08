@@ -1,15 +1,9 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, opendir } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import {inspectAiriInstall} from './companion-source.mjs';
 
-// Electron 将 app.asar 映射为目录；陪伴发现与启动检查均须读取真实磁盘文件。
-let physicalDisk;
-try { physicalDisk = createRequire(import.meta.url)('original-fs').promises; } catch {}
-
-const modules = new Set(['drawing', 'comfyui', 'qq', 'mc-skin', 'training', 'companion']);
+const modules = new Set(['drawing', 'comfyui', 'qq', 'mc-skin', 'training']);
 const skippedNames = new Set([
   '.git', 'node_modules', 'models', 'accounts', 'qqdata', 'logs', 'log', 'output', 'outputs', 'cache', '.cache',
   '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', 'site-packages', 'lib', 'lib64', 'include',
@@ -49,7 +43,7 @@ function skippedPath(path) {
 
 function priority(name, moduleId) {
   const target = moduleId === 'qq' ? /napcat|qq[-_ ]?(?:runtime|shell)/i
-    : moduleId === 'companion' ? /airi/i : moduleId === 'training' ? /next[-_ ]?trainer|mikazuki/i
+    : moduleId === 'training' ? /next[-_ ]?trainer|mikazuki/i
       : moduleId === 'mc-skin' ? /python|^\.?venv$|^scripts$|^bin$/i : /comfy/i;
   if (target.test(name)) return 2;
   return /^(?:apps?|programs?|program files(?: \(x86\))?|software|tools?|portable|train|ai[-_ ]?draw|软件|工具|便携|训练)$/i.test(name) ? 1 : 0;
@@ -89,14 +83,11 @@ function scanBudget({ signal, timeoutMs, warn }) {
 }
 
 export async function discoverLocalEnvironments({
-  moduleId, roots, hints = [], explicitPaths = [], selectedRoots = [], signal, maxDirectories = 1200, maxDepth = 4, timeoutMs = 6000, maxResults = 40,
+  moduleId, roots, hints = [], signal, maxDirectories = 1200, maxDepth = 4, timeoutMs = 6000, maxResults = 40,
 } = {}) {
   const result = { candidates: [], issues: [], partial: false, warnings: [], visited: 0 };
   if (!modules.has(moduleId)) return result;
-  const disk = moduleId === 'companion' ? physicalDisk : null;
-  const explicit = new Set((Array.isArray(explicitPaths) ? explicitPaths : []).map(localPath).filter(Boolean).map(keyFor));
-  const selected = new Set((Array.isArray(selectedRoots) ? selectedRoots : []).map(localPath).filter(Boolean).map(keyFor));
-  const inputs = [...(Array.isArray(explicitPaths) ? explicitPaths : []), ...(Array.isArray(hints) ? hints : []), ...(Array.isArray(roots) ? roots : [])];
+  const inputs = [...(Array.isArray(hints) ? hints : []), ...(Array.isArray(roots) ? roots : [])];
   if (!inputs.length) return result;
   maxDirectories = limit(maxDirectories, 1200, 10000);
   maxDepth = limit(maxDepth, 4, 12);
@@ -109,7 +100,6 @@ export async function discoverLocalEnvironments({
   };
   const budget = scanBudget({ signal, timeoutMs, warn });
   const queued = new Set(), seen = new Set(), candidateKeys = new Set(), queue = [];
-  const missingExplicit = new Set();
   let sequence = 0, entries = 0, inspectionError = false;
   const pendingLimit = Math.min(20000, maxDirectories * 2);
   const entryLimit = Math.min(100000, Math.max(2000, maxDirectories * 32));
@@ -125,7 +115,7 @@ export async function discoverLocalEnvironments({
 
   async function stat(path) {
     try {
-      const value = await budget.run(() => (disk?.lstat || lstat)(path));
+      const value = await budget.run(() => lstat(path));
       return value === stopped ? null : value;
     } catch (error) {
       if (!['ENOENT', 'ENOTDIR'].includes(error.code)) { inspectionError = true;warn('部分目录或文件无法读取，已跳过。'); }
@@ -193,37 +183,12 @@ export async function discoverLocalEnvironments({
 
   function issue(name,path,missing,detail) {
     if (!budget.check() || result.issues.length >= maxResults) return;
-    result.issues.push({name,path,...(moduleId==='companion'&&explicit.has(keyFor(path))?{explicit:true}:{}),status:inspectionError?'unreadable':'incomplete',detail:inspectionError
+    result.issues.push({name,path,status:inspectionError?'unreadable':'incomplete',detail:inspectionError
       ? '这些文件或目录尚未核实：'+missing.join('、')+'。请检查访问权限或链接位置后重新扫描。' : detail});
-  }
-
-  async function pairedPython(path, locations) {
-    for (const location of locations) {
-      const candidate = resolve(path, location);
-      if ((await checkedPath(candidate))?.isFile()) return candidate;
-      if (!budget.check()) break;
-    }
-    return '';
   }
 
   async function inspect(path) {
     inspectionError = false;
-    if (moduleId === 'companion') {
-      const named = /airi/i.test(basename(path)), executable = Boolean(await childStat(path,'airi.exe'));
-      const bound = explicit.has(keyFor(path)), searchRoot = selected.has(keyFor(path));
-      const expected = named || executable || bound || searchRoot;
-      const archive = await childStat(path,'resources/app.asar');
-      if (!archive) {
-        const identified = executable || named && Boolean(await childStat(path,'resources','directory'));
-        if (identified || bound || expected && inspectionError) issue('陪伴运行组件',path,['resources/app.asar'],'未找到可用的运行组件 resources/app.asar，请选择完整的组件安装目录。');
-        else if (searchRoot) missingExplicit.add(path);
-        return false;
-      }
-      const installation = await budget.run(() => inspectAiriInstall(path));
-      if (installation === stopped) return true;
-      if (expected || installation.recognized) add('companion-runtime',path,'陪伴运行组件',installation.available?{airiPath:path}:{},installation.available,installation.reason);
-      return true;
-    }
     if (moduleId === 'drawing' || moduleId === 'comfyui') {
       const main = await childStat(path,'main.py');
       if (!main && !/comfyui/i.test(basename(path))) return false;
@@ -234,7 +199,7 @@ export async function discoverLocalEnvironments({
         return false;
       }
       add('comfyui', path, 'ComfyUI · ' + basename(path), {
-        comfyPath: path, pythonPath: await pairedPython(path, ['.venv/Scripts/python.exe','venv/Scripts/python.exe','.venv/bin/python','venv/bin/python','../python_embeded/python.exe','../python/python.exe']), outputPath: join(path, 'output'), workflowPath: join(path, 'user', 'default', 'workflows'),
+        comfyPath: path, outputPath: join(path, 'output'), workflowPath: join(path, 'user', 'default', 'workflows'),
       });
       return true;
     }
@@ -244,15 +209,15 @@ export async function discoverLocalEnvironments({
       for (const file of ['run_gui.bat', 'run_gui.ps1', 'run_gui.sh', 'run_gui_source.bat', 'run_gui_source.ps1']) {
         if (await childStat(path, file)) {
           if (!requirements) {
-            issue('训练环境',path,['requirements.txt'],'未找到可用的依赖清单 requirements.txt，请选择完整的训练器目录。');
+            issue('Next Trainer 训练器',path,['requirements.txt'],'未找到可用的依赖清单 requirements.txt，请选择完整的训练器目录。');
             return false;
           }
-          const label = /^next[-_ ]?trainer$/i.test(basename(path)) ? '训练环境' : '训练环境 · ' + basename(path);
-          add('next-trainer', path, label, { trainerPath: path, pythonPath: await pairedPython(path, ['../python_embeded/python.exe','python_embeded/python.exe','.venv/Scripts/python.exe','.venv/bin/python']) });
+          const label = /next[-_ ]?trainer/i.test(basename(path)) ? 'Next Trainer' : '训练工具';
+          add('next-trainer', path, label + ' · ' + basename(path), { trainerPath: path });
           return true;
         }
       }
-      if (requirements) issue('训练环境',path,['run_gui 启动脚本'],'未找到 run_gui.bat、run_gui.ps1 或对应的训练器启动脚本，请选择完整的训练器目录。');
+      if (requirements) issue('Next Trainer 训练器',path,['run_gui 启动脚本'],'未找到 run_gui.bat、run_gui.ps1 或对应的训练器启动脚本，请选择完整的训练器目录。');
       return false;
     }
     if (moduleId === 'qq') {
@@ -281,12 +246,7 @@ export async function discoverLocalEnvironments({
   }
 
   async function scanDirectory(item) {
-    inspectionError = false;
     const value = await checkedPath(item.path);
-    if (moduleId === 'companion' && explicit.has(keyFor(item.path)) && !value?.isDirectory()) {
-      issue('陪伴运行组件',item.path,['安装目录'],'未找到可用的组件安装目录，请选择现有的完整组件文件夹。');
-      return;
-    }
     if (!value || !budget.check()) return;
     if (value.isFile()) {
       if (moduleId === 'mc-skin' && pythonName(basename(item.path))) add('python', item.path, 'Python · ' + basename(dirname(item.path)), { pythonPath: item.path });
@@ -299,7 +259,7 @@ export async function discoverLocalEnvironments({
     const children = [[], [], []];
     const capacity = pendingLimit;
     try {
-      directory = await budget.run(() => (disk?.opendir || opendir)(item.path, { bufferSize: 32 }), value => value.close());
+      directory = await budget.run(() => opendir(item.path, { bufferSize: 32 }), value => value.close());
       if (directory === stopped) { directory = null; return; }
       while (budget.check()) {
         const entry = await budget.run(() => directory.read());
@@ -359,11 +319,6 @@ export async function discoverLocalEnvironments({
       queued.delete(keyFor(item.path));
       seen.add(keyFor(item.path));
       await scanDirectory(item);
-    }
-    // 用户也可能选择软件的父目录；只有完整扫描仍没有组件线索时才解释该选择。
-    if (!result.partial && !result.candidates.length && !result.issues.length) {
-      inspectionError = false;
-      for (const path of missingExplicit) issue('陪伴运行组件',path,['resources/app.asar'],'此扫描目录中未找到可用的陪伴运行组件 resources/app.asar，请选择完整的组件安装目录。');
     }
     return result;
   } finally {

@@ -4,17 +4,13 @@
     "Expose cognitive lifecycle handles to the workbench IPC adapter.",
     "Expose the existing stop-and-clear operation for an explicit workbench pause.",
     "Limit sandbox filesystem reads to this isolated npm dependency directory.",
-    "Use minecraft-data 3.119.0 to match the installed protocol libraries and declare the runtime TypeScript dependency.",
-    "Inherit the runtime working directory when Windows rejects a sandbox cwd of 260 or more characters; retain absolute entry paths and the existing filesystem permission roots.",
-    "Spell out the same sandbox-source and npm dependency subtrees in filesystem read permissions to avoid Windows MAX_PATH directory auto-detection failures, without granting parent or sibling directories.",
-    "Expose placeBlockAt for exact-coordinate building using native world objects, exact inventory matching, occupied-target protection, and verified placement results.",
-    "Exclude dynamically registered workbench peer bots from cognitive chat and pause control while retaining visible chat history and human or explicit workbench instructions."
+    "Use minecraft-data 3.119.0 to match the installed protocol libraries and declare the runtime TypeScript dependency."
   ],
   "files": [
     {
       "path": "upstream/src/cognitive/index.ts",
       "originalSha256": "18ac082b8b8c815342ec23d3e817550d53da69fd9759d07edc15fe29d418a6eb",
-      "adaptedSha256": "0afaf71f62135539194f29a3d7093dcd2c73e892d8c93cf3de75bb12f007baa9"
+      "adaptedSha256": "89778bb6415aaf9b7533e12c172ae76adf45848d993b890613bc023dbc2b4361"
     },
     {
       "path": "upstream/src/cognitive/conscious/brain.ts",
@@ -24,22 +20,12 @@
     {
       "path": "upstream/src/cognitive/conscious/js-planner-sandbox-runner.ts",
       "originalSha256": "224ef1ade84b2f1f5e32c54c8cd752e9154c50c7876d6fc660a1c50b175d5f2e",
-      "adaptedSha256": "ea85d4f840103b52f107d0e7fdda0a8a875c83c4ee3e6b85e714c5cb9c2d3b67"
+      "adaptedSha256": "3bed987e6504ae1941e020edfcd18da415ff1a649dde38fd6269dd0e64143f29"
     },
     {
       "path": "upstream/src/cognitive/types/index.ts",
       "originalSha256": "81d96efa3703d43b1fb20af2e6b8bcc4569620b64741ca89ce9d2f281ae65f84",
       "adaptedSha256": "92e2b2f21289c2ced125b87e37bc3020677b0a928c8856e0840a97296727424d"
-    },
-    {
-      "path": "upstream/src/cognitive/action/llm-actions.ts",
-      "originalSha256": "2c3122a07a86095df5d0c8eb3c500aba4444b2d716a5bae37ad68efdc11a7d78",
-      "adaptedSha256": "8ff49bc3c49ac170a2517fa99de52d2110aef1c919d9f3418bc58342b474c62a"
-    },
-    {
-      "path": "upstream/src/skills/actions/world-interactions.ts",
-      "originalSha256": "757d09060dc7c2d5a5995565926efb431b401ccd7691684407f1882234926991",
-      "adaptedSha256": "a7e5cba0d26ba767f6132032841e982a4e46b7e356df9e95d7247831fe6705df"
     }
   ],
   "nodeVersion": "v24.13.0",

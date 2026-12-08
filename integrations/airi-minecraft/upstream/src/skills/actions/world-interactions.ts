@@ -33,7 +33,6 @@ export async function placeBlock(
   y: number,
   z: number,
   placeOn: string = 'bottom',
-  replaceExisting: boolean = true,
 ): Promise<void> {
   // if (!gameData.getBlockId(blockType)) {
   //   logger.log(`Invalid block type: ${blockType}.`);
@@ -44,7 +43,7 @@ export async function placeBlock(
 
   let block = mineflayer.bot.inventory
     .items()
-    .find(item => item.name === blockType)
+    .find(item => item.name.includes(blockType))
   if (!block && mineflayer.bot.game.gameMode === 'creative') {
     const mcData = McData.fromBot(mineflayer.bot)
     const itemId = mcData.getItemId(blockType)
@@ -53,7 +52,7 @@ export async function placeBlock(
       const Item = item.default(mineflayer.bot.version)
       await mineflayer.bot.creative.setInventorySlot(36, new Item(itemId, 1)) // 36 is first hotbar slot
     }
-    block = mineflayer.bot.inventory.items().find(item => item.name === blockType)
+    block = mineflayer.bot.inventory.items().find(item => item.name.includes(blockType))
   }
   if (!block) {
     logger.log(`Don't have any ${blockType} to place.`)
@@ -71,14 +70,8 @@ export async function placeBlock(
     throw new ActionError('PLACEMENT_FAILED', `${blockType} already at ${targetBlock.position}`, { blockType, position: targetBlock.position })
   }
 
-  // Precise building must not remove a block that appeared after the action's initial check.
-  if (!replaceExisting && !['air', 'cave_air', 'void_air'].includes(targetBlock.name))
-    throw new ActionError('PLACEMENT_FAILED', `Target occupied by ${targetBlock.name} at ${targetDest}`, { position: targetDest })
-
   const emptyBlocks = [
     'air',
-    'cave_air',
-    'void_air',
     'water',
     'lava',
     'grass',
@@ -195,19 +188,7 @@ export async function placeBlock(
   await mineflayer.bot.lookAt(buildOffBlock.position)
   await sleep(500)
 
-  if (!replaceExisting) {
-    const currentTarget = mineflayer.bot.blockAt(targetDest)
-    if (!currentTarget || !['air', 'cave_air', 'void_air'].includes(currentTarget.name))
-      throw new ActionError('PLACEMENT_FAILED', `Target occupied or unloaded at ${targetDest}`, { position: targetDest })
-    // Movement may have taken time: use the current support, not a stale snapshot.
-    buildOffBlock = mineflayer.bot.blockAt(buildOffBlock.position)
-    if (!buildOffBlock || emptyBlocks.includes(buildOffBlock.name))
-      throw new ActionError('PLACEMENT_FAILED', `Support disappeared at ${targetDest}`, { position: targetDest })
-  }
-  const wasSneaking = !replaceExisting && mineflayer.bot.getControlState('sneak')
   try {
-    if (!replaceExisting)
-      mineflayer.bot.setControlState('sneak', true)
     await mineflayer.bot.placeBlock(buildOffBlock, faceVec)
     logger.log(`Placed ${blockType} at ${targetDest}.`)
     await sleep(200)
@@ -225,10 +206,6 @@ export async function placeBlock(
       )
       throw new ActionError('PLACEMENT_FAILED', `Failed to place ${blockType} at ${targetDest}: ${String(err)}`, { blockType, position: targetDest, error: String(err) })
     }
-  }
-  finally {
-    if (!replaceExisting)
-      mineflayer.bot.setControlState('sneak', wasSneaking)
   }
 }
 

@@ -3,9 +3,6 @@ import { lstatSync, statSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkbenchError, object } from './contracts.mjs';
-import { comboChoices, expandedInputs, verifiedWidgetLayout, connectionTypeResolver, compatibleTypes } from './drawing-schema.mjs';
-import { enrichWorkflowFields } from './drawing-field-semantics.mjs';
-import { imageFieldRoles } from './drawing-image-roles.mjs';
 
 const converter = resolve(dirname(fileURLToPath(import.meta.url)), '../integrations/comfy/convert.py');
 const scalar = value => ['string', 'number', 'boolean'].includes(typeof value);
@@ -16,7 +13,7 @@ function validatePromptStructure(prompt, info) {
   const entries = Object.entries(prompt);
   if (!entries.length || entries.length > 2000) throw new WorkbenchError(400, '工作流节点数量应在 1–2000 之间。');
   for (const [id, node] of entries) {
-    if (!/^[A-Za-z0-9_.:-]{1,160}$/.test(id) || !node || typeof node.class_type !== 'string' || !node.inputs || typeof node.inputs !== 'object' || Array.isArray(node.inputs)) throw new WorkbenchError(400, '工作流节点格式无效，请导出有效的 API JSON。');
+    if (!/^[A-Za-z0-9_.:-]{1,160}$/.test(id) || !node || typeof node.class_type !== 'string' || !node.inputs || Array.isArray(node.inputs)) throw new WorkbenchError(400, '工作流节点格式无效，请导出有效的 API JSON。');
     if (!Object.hasOwn(info, node.class_type) || !info[node.class_type]) throw new WorkbenchError(400, `ComfyUI 缺少节点 ${node.class_type}，请在该 ComfyUI 环境中安装节点后重新连接。`);
     for (const value of Object.values(node.inputs)) if (isLink(value) && (!Object.hasOwn(prompt, value[0]) || value[1] < 0)) throw new WorkbenchError(400, `节点 ${id} 存在无效连接。`);
   }
@@ -29,7 +26,7 @@ function validatePromptStructure(prompt, info) {
     visiting.delete(id); visited.add(id);
   }
   for (const [id] of entries) walk(id);
-  if (!entries.some(([, node]) => info[node.class_type]?.output_node)) throw new WorkbenchError(400, '工作流没有输出节点，请添加保存、预览或文本输出节点。');
+  if (!entries.some(([, node]) => info[node.class_type]?.output_node)) throw new WorkbenchError(400, '工作流没有输出节点，请添加 SaveImage 或 PreviewImage。');
   return prompt;
 }
 
@@ -63,8 +60,26 @@ function inspectionNodes(document) {
 export function unverifiedWidgetNodes(document, info) {
   return inspectionNodes(document).filter(node => {
     if (uiOnlyTypes.has(node?.type)) return false;
+    const values = node.widgets_values;
     const schema = info[uiClassType(node, info)]; if (!schema) return true;
-    return !verifiedWidgetLayout(node, schema);
+    const pairs = Object.entries({ ...schema.input?.required, ...schema.input?.optional }).filter(([, spec]) => !spec?.[1]?.forceInput && !spec?.[1]?.defaultInput && (Array.isArray(spec?.[0]) || ['STRING', 'INT', 'FLOAT', 'BOOLEAN'].includes(spec?.[0])));
+    const connected = new Set((node.inputs || []).filter(input => input.link !== null && input.link !== undefined).map(input => input.name));
+    const requiredWidgets = pairs.filter(([name]) => Object.hasOwn(schema.input?.required || {}, name) && !connected.has(name));
+    if (!values) return requiredWidgets.length > 0;
+    if (!Array.isArray(values)) return typeof values !== 'object' || requiredWidgets.some(([name]) => !Object.hasOwn(values, name));
+    if (!values.length) return requiredWidgets.length > 0;
+    if (pairs.length > 1) {
+      const order = [...(schema.input_order?.required || []), ...(schema.input_order?.optional || [])].filter(name => pairs.some(([key]) => key === name));
+      if (JSON.stringify(order) !== JSON.stringify(pairs.map(([name]) => name))) return true;
+    }
+    let offset = 0;
+    for (const [index, [name, spec]] of pairs.entries()) {
+      if (offset >= values.length || values[offset] !== null && typeof values[offset] === 'object') return true;
+      offset++;
+      const nextChoices = pairs[index + 1]?.[1]?.[0];
+      if ((spec[1]?.control_after_generate || spec[0] === 'INT' && /seed/i.test(name)) && ['fixed', 'increment', 'decrement', 'randomize'].includes(values[offset]) && !(Array.isArray(nextChoices) && nextChoices.includes(values[offset]))) offset++;
+    }
+    return offset !== values.length;
   }).map(node => String(node.id));
 }
 
@@ -80,7 +95,6 @@ export function inspectWorkflow(document, info = null) {
   report.nodeCount = entries.length;
   if (!entries.length || entries.length > 2000) { report.errors.push({ detail: '工作流节点数量应在 1–2000 之间。' }); return report; }
   if (!available) { report.warnings.push({ detail: '尚未连接当前配置的 ComfyUI，节点、模型和参数未核实。' }); return report; }
-  const types = ui ? null : connectionTypeResolver(prompt, info);
   for (const [nodeId, node] of entries) {
     if (ui && node.uiOnly) continue;
     const classType = node?.class_type;
@@ -89,32 +103,26 @@ export function inspectWorkflow(document, info = null) {
     if (!schema) { report.missingNodes.push({ nodeId, classType, detail: `ComfyUI 缺少节点 ${classType}。` }); continue; }
     if (ui) { report.warnings.push({ nodeId, classType, detail: '普通工作流的控件顺序未核实，需要可靠转换为 API JSON 后检查参数。' }); continue; }
     if (!node.inputs || typeof node.inputs !== 'object' || Array.isArray(node.inputs)) { report.errors.push({ nodeId, classType, detail: '节点 inputs 必须是 JSON 对象。' }); continue; }
-    const { definitions, issues } = expandedInputs(schema, node.inputs);
-    report.invalidValues.push(...issues.map(issue => ({ nodeId, classType, ...issue })));
-    for (const [name, definition] of definitions) if (definition.required && !Object.hasOwn(node.inputs, name)) report.invalidValues.push({ nodeId, classType, input: name, detail: '缺少必填参数。' });
+    const definitions = { ...schema.input?.required, ...schema.input?.optional, ...schema.input?.hidden };
+    for (const name of Object.keys(schema.input?.required || {})) if (!Object.hasOwn(node.inputs, name)) report.invalidValues.push({ nodeId, classType, input: name, detail: '缺少必填参数。' });
     for (const [input, value] of Object.entries(node.inputs)) {
-      const definition = definitions.get(input); const spec = definition?.spec; const item = { nodeId, classType, input, value };
+      const spec = definitions[input]; const item = { nodeId, classType, input, value };
       if (!spec) { report.invalidValues.push({ ...item, detail: '当前节点定义没有此参数。' }); continue; }
       if (isLink(value)) {
         const source = prompt[value[0]]; const outputs = info[source?.class_type]?.output;
-        const sourceType = types.outputType(value[0], value[1]); const targetType = types.inputType(nodeId, spec);
-        if (definition.selector) report.invalidValues.push({ ...item, detail: '动态分支必须使用明确的选项。' });
-        else if (!source || value[1] < 0 || Array.isArray(outputs) && value[1] >= outputs.length) report.invalidValues.push({ ...item, detail: '节点连接不存在或输出索引无效。' });
-        else if (typeof sourceType === 'string' && typeof targetType === 'string' && targetType !== 'COMBO' && !compatibleTypes(sourceType, targetType)) report.invalidValues.push({ ...item, detail: `节点连接类型不匹配：${sourceType || '动态类型冲突'} → ${targetType || '动态类型冲突'}。` });
+        if (!source || value[1] < 0 || Array.isArray(outputs) && value[1] >= outputs.length) report.invalidValues.push({ ...item, detail: '节点连接不存在或输出索引无效。' });
+        else if (typeof outputs?.[value[1]] === 'string' && typeof spec[0] === 'string' && !['*', 'COMBO'].includes(spec[0]) && outputs[value[1]] !== '*' && !spec[0].split(',').some(type => outputs[value[1]].split(',').includes(type))) report.invalidValues.push({ ...item, detail: `节点连接类型不匹配：${outputs[value[1]]} → ${spec[0]}。` });
         continue;
       }
       const [kind, limits = {}] = spec;
-      const choices = comboChoices(spec);
-      if (choices && !choices.includes(value)) {
-        const missingModel = modelInput(input.split('.').at(-1));
-        report[missingModel ? 'missingModels' : 'invalidValues'].push({ ...item, options: choices, detail: missingModel ? '模型不在当前 ComfyUI 的可选列表中。' : '参数不在当前节点的可选列表中。' });
-      } else if ((kind === 'COMBO' || definition.selector) && !choices) {
-        report.invalidValues.push({ ...item, detail: '当前节点的可选列表无法核实。' });
+      if (Array.isArray(kind) && !kind.includes(value)) {
+        const missingModel = modelInput(input);
+        report[missingModel ? 'missingModels' : 'invalidValues'].push({ ...item, options: kind, detail: missingModel ? '模型不在当前 ComfyUI 的可选列表中。' : '参数不在当前节点的可选列表中。' });
       } else if (['INT', 'FLOAT'].includes(kind) && (typeof value !== 'number' || !Number.isFinite(value) || kind === 'INT' && !Number.isSafeInteger(value) || typeof limits.min === 'number' && value < limits.min || typeof limits.max === 'number' && value > limits.max)) {
         report.invalidValues.push({ ...item, options: limits, detail: '参数类型错误或数值超出范围。' });
       } else if (kind === 'STRING' && (typeof value !== 'string' || value.length > 100000 || value.includes('\0')) || kind === 'BOOLEAN' && typeof value !== 'boolean') {
         report.invalidValues.push({ ...item, detail: '参数类型错误或文字无效。' });
-      } else if (connectionTypes.has(kind) || kind === 'COMFY_MATCHTYPE_V3') {
+      } else if (connectionTypes.has(kind)) {
         report.invalidValues.push({ ...item, detail: '此参数需要节点连接。' });
       }
     }
@@ -138,23 +146,22 @@ export function workflowFields(prompt, info) {
   const result = [];
   for (const [id, node] of Object.entries(prompt)) {
     const schema = info[node.class_type];
-    const { definitions } = expandedInputs(schema, node.inputs);
+    const definitions = { ...schema?.input?.required, ...schema?.input?.optional };
     for (const [name, value] of Object.entries(node.inputs)) {
-      const definition = definitions.get(name); const spec = definition?.spec;
-      if (!spec || definition.hidden || definition.selector || isLink(value) || !scalar(value)) continue;
+      const spec = definitions[name];
+      if (!spec || isLink(value) || !scalar(value)) continue;
       const [kind, options = {}] = spec;
-      const choices = comboChoices(spec);
-      if (!choices && !['STRING', 'INT', 'FLOAT', 'BOOLEAN'].includes(kind)) continue;
+      if (!Array.isArray(kind) && !['STRING', 'INT', 'FLOAT', 'BOOLEAN'].includes(kind)) continue;
       result.push({ key: `${id}:${name}`, nodeId: id, input: name, label: name, group: node._meta?.title || schema?.display_name || node.class_type,
-        type: choices ? 'select' : kind === 'BOOLEAN' ? 'boolean' : ['INT', 'FLOAT'].includes(kind) ? 'number' : 'text',
-        value, ...(choices ? { choices: choices.filter(scalar) } : {}),
+        type: Array.isArray(kind) ? 'select' : kind === 'BOOLEAN' ? 'boolean' : ['INT', 'FLOAT'].includes(kind) ? 'number' : 'text',
+        value, ...(Array.isArray(kind) ? { choices: kind.filter(scalar) } : {}),
         ...(typeof options.min === 'number' ? { min: options.min } : {}), ...(typeof options.max === 'number' ? { max: Math.min(options.max, Number.MAX_SAFE_INTEGER) } : {}),
         step: kind === 'INT' ? 1 : options.step || 'any', multiline: Boolean(options.multiline) || /text|prompt/.test(name),
-        image: Boolean(options.image_upload) || name === 'image' && /LoadImage/.test(node.class_type),
+        image: name === 'image' && /LoadImage/.test(node.class_type),
       });
     }
   }
-  return imageFieldRoles(prompt, enrichWorkflowFields(prompt, result, info), info);
+  return result;
 }
 
 export function applyWorkflowValues(prompt, values, info) {

@@ -5,7 +5,6 @@ import { OneBotTransport, normalizeQQChannel, parseOneBotMessage, qqId } from '.
 import { parseQQCharacter, renderQQCharacter } from './qq-character.mjs';
 import { parseCharacter } from './character-runtime/index.mjs';
 import { characterMessages } from './character-life-adapter.mjs';
-import { QQMedia } from './qq-media.mjs';
 
 const cancelled = () => new WorkbenchError(409, 'QQ 回复已取消，此条消息未发送。');
 const errorText = error => error instanceof WorkbenchError ? error.message.slice(0, 400) : 'QQ 处理失败，请检查 AI 接入与运行状态。';
@@ -63,7 +62,6 @@ export function extractQQReply(value) {
 export class QQController {
   constructor({ store: hostStore, dataDir, sharedAI, runtime, life, onebotOptions = {} }) {
     this.hostStore = hostStore; this.sharedAI = sharedAI; this.runtime = runtime; this.life = life;
-    this.media = life?.qqMedia ?? new QQMedia({dataDir,sharedAI});
     this.data = new QQStore(dataDir); this.binding = this.data.binding();
     this.rules = this.data.getSetting('rules') ?? { privateAllow: [], groupAllow: [], requireMention: true };
     this.paused = true; this.closed = false; this.lastError = null; this.generation = 0;
@@ -75,7 +73,6 @@ export class QQController {
       maxConcurrent: positive(onebotOptions.maxConcurrent, 2, 4),
       queueTtlMs: positive(onebotOptions.queueTtlMs, 30_000, 300_000),
       generationTimeoutMs: positive(onebotOptions.generationTimeoutMs, 180_000, 300_000),
-      voiceTimeoutMs: positive(onebotOptions.voiceTimeoutMs, 920_000, 920_000), // MOSS 最长 900 秒，另留宿主与服务开销。
       maxReplyAgeMs: positive(onebotOptions.maxReplyAgeMs, 180_000, 600_000),
       minSendIntervalMs: Math.max(0, onebotOptions.minSendIntervalMs ?? 1000),
       reconnectBaseMs: positive(onebotOptions.reconnectBaseMs, 500, 30_000),
@@ -88,7 +85,6 @@ export class QQController {
     };
     this.transport = new OneBotTransport({ ...onebotOptions, onMessage: event => this.receive(event), onDisconnect: () => this.connectionDropped() });
     this.wantConnection = false; this.connectionGeneration = 0; this.reconnectAttempt = 0; this.reconnecting = false;
-    this.unregisterMemoryHistory=this.life?.registerMemoryHistory?.('qq',{sessions:(id,route)=>this.memoryHistorySessions(id,route),resolve:(id,route)=>this.memoryRoute(id,route)});
   }
 
   assertOpen() { if (this.closed) throw new WorkbenchError(503, 'QQ 模块已关闭。'); }
@@ -156,13 +152,12 @@ export class QQController {
     if (serial !== this.connectionGeneration || !this.wantConnection || this.closed) throw cancelled();
     this.actualSelfId = verified.selfId; this.data.setSetting('lastSelfId', this.actualSelfId);
     this.receivedAfter = Date.now() - 5000; this.reconnectAttempt = 0; this.reconnecting = false; this.lastError = null;
-    if(this.binding)this.life?.organizeMemoryHistory?.(this.binding.characterId,{moduleId:'qq'});
   }
 
-  async disconnect({stopRuntime=false}={}) {
+  async disconnect() {
     this.assertOpen(); this.paused = true; this.wantConnection = false; ++this.connectionGeneration;
     clearTimeout(this.reconnectTimer); this.reconnecting = false; this.invalidate('QQ 已主动断开，旧回复未发送。'); this.transport.disconnect();
-    if(stopRuntime)await this.runtime?.stop?.(); return this.state();
+    await this.runtime?.stop?.(); return this.state();
   }
 
   connectionDropped() {
@@ -193,7 +188,7 @@ export class QQController {
     if (!this.binding) throw new WorkbenchError(409, '请先为 QQ 绑定角色。');
     if (!this.aiEnabled()) throw new WorkbenchError(409, '请先启用 QQ 模块使用的 AI 接入。');
     if (this.transport.state().status !== 'verified') throw new WorkbenchError(409, '请先连接并验证 QQ 账号。');
-    this.paused = false; this.lastError = null; this.life?.organizeMemoryHistory?.(this.binding.characterId,{moduleId:'qq'}); return this.state();
+    this.paused = false; this.lastError = null; return this.state();
   }
 
   pause() { this.assertOpen(); this.paused = true; this.invalidate('QQ 扮演已暂停，旧回复未发送。'); return this.state(); }
@@ -215,35 +210,13 @@ export class QQController {
 
   lifeInput(job) {
     return { character: { id: job.binding.characterId, revision: job.binding.revision, name: job.binding.name, description: job.binding.description, raw: job.binding.raw },
-      moduleId: 'qq', channel: job.event.channel, peerId:job.conversation.peerId, conversationId: job.conversation.id, userId: job.event.userId, userName: job.event.userName,
-      userMessageId:job.turn?.user?.id,sourceSequence:job.turn?.user?.sequence,sourceCreatedAt:job.turn?.user?.createdAt,
+      moduleId: 'qq', channel: job.event.channel, conversationId: job.conversation.id, userId: job.event.userId, userName: job.event.userName,
       sourceId: job.event.dedupId, signal: job.controller.signal };
-  }
-
-  memoryHistorySessions(id,route={}){
-    if(this.closed||this.binding?.characterId!==id||this.transport.state().status!=='verified'||!this.aiEnabled())return [];
-    const bindingId=this.binding.id,generation=this.generation;
-    return this.data.conversations().filter(c=>c.characterId===id&&!c.sandbox&&(!route.conversationId||route.conversationId===c.id)).map(conversation=>({
-      args:{moduleId:'qq',conversationId:conversation.id,channel:conversation.channel,peerId:conversation.peerId},
-      valid:()=>!this.closed&&this.binding?.id===bindingId&&this.generation===generation&&this.transport.state().status==='verified',
-      read:()=>{
-        const messages=this.data.messages(conversation.id),confirmed=new Map(messages.filter(m=>m.role==='assistant'&&m.status==='confirmed'&&m.replyTo).map(m=>[m.replyTo,m]));
-        return messages.filter(m=>m.role==='user'&&m.status==='received'&&confirmed.has(m.id)).map(message=>({sourceId:message.id,sequence:message.sequence,scope:`qq:${conversation.id}`,input:message.content,reply:confirmed.get(message.id).content,createdAt:message.createdAt,
-          args:{moduleId:'qq',conversationId:conversation.id,channel:conversation.channel,peerId:conversation.peerId,userId:message.userId,userName:message.userName}}));
-      },
-    }));
-  }
-  memoryRoute(id,route){
-    if(!route.conversationId||this.closed)return route;
-    let conversation;try{conversation=this.data.requireConversation(route.conversationId);}catch{return route;}
-    if(this.data.binding(conversation.bindingId)?.characterId!==id)return route;
-    const last=this.data.messages(conversation.id).findLast(m=>m.role==='user');
-    return {...route,channel:conversation.channel,peerId:conversation.peerId,userId:route.userId??(conversation.channel==='private'?conversation.peerId:last?.userId),userName:last?.userName};
   }
 
   receive(raw) {
     if (this.closed || this.paused || !this.binding || this.transport.state().status !== 'verified') return;
-    const event = parseOneBotMessage(raw, { selfId: this.actualSelfId, receivedAfter: this.receivedAfter, includeMedia: true });
+    const event = parseOneBotMessage(raw, { selfId: this.actualSelfId, receivedAfter: this.receivedAfter, includeMedia: !!this.life });
     if (!event || !this.allowed(event)) return;
     return this.enqueue(event, false);
   }
@@ -313,11 +286,8 @@ export class QQController {
 
   valid(job) {
     if(job.canSend&&!job.canSend())return false;
-    if(job.event.attachments?.length&&job.lifeContext?.runtimeContext?.configRevision!==undefined&&this.life?.configRevision&&this.life.configRevision(job.binding.characterId)!==job.lifeContext.runtimeContext.configRevision)return false;
-    if(job.aiConfiguration!==undefined&&JSON.stringify(this.sharedAI.config?.('qq')??null)!==job.aiConfiguration)return false;
     if (this.closed || job.controller.signal.aborted || job.generation !== this.generation || this.binding?.id !== job.binding.id || !this.allowed(job.event)) return false;
-    const voiceWaitMs = Math.min(this.options.voiceTimeoutMs, (job.voiceWaitMs ?? 0) + (job.voiceWaitStartedAt === undefined ? 0 : Date.now() - job.voiceWaitStartedAt));
-    if (Date.now() - job.createdAt - voiceWaitMs > this.options.maxReplyAgeMs || !this.data.requireConversation(job.conversation.id).active) return false;
+    if (Date.now() - job.createdAt > this.options.maxReplyAgeMs || !this.data.requireConversation(job.conversation.id).active) return false;
     if (job.sandbox) return true;
     const transport = this.transport.state();
     return !this.paused && transport.status === 'verified' && transport.selfId === job.event.selfId && transport.connectionId === job.connectionId;
@@ -339,22 +309,9 @@ export class QQController {
     }
   }
 
-  async complete(messages, job, {images=[]}={}) {
+  async complete(messages, job) {
     this.check(job);
-    return abortable(this.sharedAI.complete(messages, { moduleId: 'qq', signal: job.controller.signal, policy: images.length?'chat-only-vision':'chat-only',...(images.length?{images}:{}) }), job.controller.signal);
-  }
-
-  async mainReply(job) {
-    const messages=(await this.context(job)).map(message=>({...message}));this.check(job);
-    job.aiConfiguration=JSON.stringify(this.sharedAI.config?.('qq')??null);
-    job.mediaResult=await this.media.prepare({attachments:job.event.attachments,media:this.life?.config?.(job.binding.characterId)?.media??{},text:job.event.text,signal:job.controller.signal,
-      legacyVision:this.life?.legacyVision?()=>this.life.legacyVision({...this.lifeInput(job),context:job.lifeContext,attachments:job.event.attachments,latestInput:job.event.text}):undefined});
-    this.check(job);
-    // 媒体资料仅附本轮副本，不写入QQ历史或用于后台整理的lifeContext。
-    const current=messages.findLast(message=>message.role==='user');
-    if(current&&job.mediaResult.note)current.content+='\n\n'+job.mediaResult.note;
-    job.replyMessages=messages;
-    return this.complete(messages,job,{images:job.mediaResult.images});
+    return abortable(this.sharedAI.complete(messages, { moduleId: 'qq', signal: job.controller.signal, policy: 'chat-only' }), job.controller.signal);
   }
 
   historyMessage(message, channel) {
@@ -389,7 +346,7 @@ export class QQController {
         if (recent.length && used + message.content.length > this.options.historyBudgetChars) break;
         used += message.content.length; recent.unshift(this.historyMessage(message, job.event.channel));
       }
-      const context = await this.life.context({ ...this.lifeInput(job), latestInput: job.event.text, history: recent, attachments: job.event.attachments, deferQQVision:true });
+      const context = await this.life.context({ ...this.lifeInput(job), latestInput: job.event.text, history: recent, attachments: job.event.attachments });
       job.lifeContext = context;
       this.check(job);
       return characterMessages(context, recent, [
@@ -421,29 +378,7 @@ export class QQController {
   }
 
   async process(job) {
-    const generationExpired = () => { job.cancelReason = 'QQ 生成已超时，此条回复未发送。'; job.controller.abort(); };
-    const voiceExpired = () => { job.cancelReason = 'QQ 语音等待已超时，此条回复未发送。'; job.controller.abort(); };
-    let generationRemainingMs = this.options.generationTimeoutMs, generationStartedAt = Date.now();
-    let timer = setTimeout(generationExpired, generationRemainingMs);
-    const withVoiceWait = async operation => {
-      this.check(job);
-      clearTimeout(timer);
-      generationRemainingMs -= Date.now() - generationStartedAt;
-      if (generationRemainingMs <= 0) { generationExpired(); throw cancelled(); }
-      const remainingVoiceMs = this.options.voiceTimeoutMs - (job.voiceWaitMs ?? 0);
-      if (remainingVoiceMs <= 0) { voiceExpired(); throw cancelled(); }
-      // 只扣除实际共享语音等待；原队列 TTL、文字预算与最终发送复核保持独立。
-      job.voiceWaitStartedAt = Date.now();
-      const voiceTimer = setTimeout(voiceExpired, remainingVoiceMs);
-      try { return await abortable(Promise.resolve().then(operation), job.controller.signal); }
-      finally {
-        clearTimeout(voiceTimer);
-        job.voiceWaitMs = Math.min(this.options.voiceTimeoutMs, (job.voiceWaitMs ?? 0) + Date.now() - job.voiceWaitStartedAt);
-        delete job.voiceWaitStartedAt;
-        generationStartedAt = Date.now();
-        if (!job.controller.signal.aborted) timer = setTimeout(generationExpired, generationRemainingMs);
-      }
-    };
+    const timer = setTimeout(() => { job.cancelReason = 'QQ 生成已超时，此条回复未发送。'; job.controller.abort(); }, this.options.generationTimeoutMs);
     try {
       this.check(job);
       if (Date.now() - job.createdAt > this.options.queueTtlMs) throw new WorkbenchError(409, 'QQ 消息在队列中等待过久，已取消。');
@@ -458,13 +393,12 @@ export class QQController {
         if (decision.delayMs > 0) await delay(Math.min(decision.delayMs, 60000), job.controller.signal);
       }
       this.data.updateMessage(job.turn.reply.id, { status: 'generating' }); this.data.updateInbound(job.event.dedupId, 'generating');
-      const result = job.outgoing || await this.mainReply(job); this.check(job);
+      const result = job.outgoing || await this.complete(await this.context(job), job); this.check(job);
       const raw = typeof result === 'string' ? result : result?.text;
       const lifeRevision=job.lifeContext?.runtimeContext?.configRevision??this.life?.configRevision?.(job.binding.characterId);
       const configurationCurrent=()=>!this.life?.configRevision||this.life.configRevision(job.binding.characterId)===lifeRevision;
       const advancedCurrent=()=>configurationCurrent()&&(!this.life?.full||this.life.full(job.binding.characterId,lifeRevision,{moduleId:'qq'}));
-      const sharedVoiceSettings=job.lifeContext?.settings?.media??this.life?.config?.(job.binding.characterId)?.media;
-      const output = this.life ? await this.life.processOutput({ ...this.lifeInput(job), text: raw, context: job.lifeContext, replyMessages:job.replyMessages, replyImages:job.mediaResult?.images, simulation: job.sandbox, withVoiceWait }) : { text: raw, actions: [] };
+      const output = this.life ? await this.life.processOutput({ ...this.lifeInput(job), text: raw, context: job.lifeContext, simulation: job.sandbox }) : { text: raw, actions: [] };
       this.check(job);
       let actions = [...(output.actions || []), ...(job.outgoing?.actions || [])];
       const mediaOnly = typeof output.text === 'string' && !output.text.trim() && actions.some(action => ['image', 'meme', 'record', 'voice', 'audio', 'face'].includes(action.type));
@@ -479,17 +413,11 @@ export class QQController {
           const remaining = Math.max(0, (this.lastSentAt ?? 0) + this.options.minSendIntervalMs - Date.now());
           if (remaining) await delay(remaining, job.controller.signal);
           this.check(job);
-          if (!advancedCurrent()) {
-            const sharedVoiceCurrent = configurationCurrent() && this.life?.effectiveMode?.(job.binding.characterId, { moduleId: 'qq' }) === 'lite'
-              && sharedVoiceSettings?.voiceEnabled && !sharedVoiceSettings.voiceTool && sharedVoiceSettings.voiceId;
-            const builtinMemesCurrent=configurationCurrent()&&this.life?.effectiveMode?.(job.binding.characterId,{moduleId:'qq'})==='lite';
-            actions = (output.actions || []).filter(action => sharedVoiceCurrent&&action.type==='record'&&action.voiceId===sharedVoiceSettings.voiceId || builtinMemesCurrent&&action.type==='image'&&action.builtinMeme===true);
-          }
+          if(!advancedCurrent())actions=[];
           if(!content.trim()&&!actions.length)throw new WorkbenchError(409,'角色模式或设置已改变，旧媒体动作未发送。');
           this.data.updateMessage(job.turn.reply.id, { status: 'sending' }); this.data.updateInbound(job.event.dedupId, 'sending'); this.lastSentAt = Date.now();
           const delivered = await this.transport.send({ channel: job.event.channel, peerId: job.event.peerId, text: content, actions }, job.connectionId, { signal: job.controller.signal });
           this.data.updateMessage(job.turn.reply.id, { status: 'confirmed', gatewayMessageId: delivered.messageId, error: null }); this.data.updateInbound(job.event.dedupId, 'confirmed');
-          if(!job.outgoing)this.life?.confirmMemes?.(job.binding.characterId,this.lifeInput(job),actions);
         } finally { release(); }
       }
       clearTimeout(timer);
@@ -519,7 +447,7 @@ export class QQController {
       const reason = job.cancelReason ?? errorText(error);
       this.data.updateMessage(job.turn.reply.id, { status, error: reason }); this.data.updateInbound(job.event.dedupId, status, reason);
       if (!job.controller.signal.aborted) this.lastError = reason;
-    } finally { clearTimeout(timer); await job.mediaResult?.cleanup(); }
+    } finally { clearTimeout(timer); }
   }
 
   acquireSend(signal) {
@@ -548,14 +476,13 @@ export class QQController {
     }
   }
 
-  invalidate(reason) { ++this.generation; this.life?.cancelMemoryHistory?.({moduleId:'qq'}); this.cancelJobs(reason); }
+  invalidate(reason) { ++this.generation; this.cancelJobs(reason); }
 
   async close() {
     if (this.closePromise) return this.closePromise;
     this.closePromise = (async () => {
       this.paused = true; this.wantConnection = false; ++this.connectionGeneration; clearTimeout(this.reconnectTimer); this.reconnecting = false;
       this.invalidate('工作台已关闭，旧回复未发送。'); this.closed = true; this.transport.close();
-      this.unregisterMemoryHistory?.();
       await Promise.allSettled([...this.processing]);
       try { await this.runtime?.close?.(); } finally { this.data.close(); }
       return { ok: true };

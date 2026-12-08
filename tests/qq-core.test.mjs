@@ -186,8 +186,7 @@ test('意外掉线取消旧生成并退避重连，每次重连核对同一账�
   await until(() => f.controller.state().transport.status === 'identity-mismatch');
   assert.equal(f.controller.state().paused, true);
   const attempts = f.gateway.sockets.length; await f.controller.disconnect(); await delay(50);
-  assert.equal(f.gateway.sockets.length, attempts); assert.equal(f.runtime.stops,0,'断开连接应保留 QQ 登录端');
-  await f.controller.disconnect({stopRuntime:true});assert.ok(f.runtime.stops>0,'明确停止才关闭 QQ');
+  assert.equal(f.gateway.sockets.length, attempts); assert.ok(f.runtime.stops > 0);
 });
 
 test('网关明确 retcode 拒绝记 failed，优先于 sending 状态，失败内容不进入已说历史', async t => {

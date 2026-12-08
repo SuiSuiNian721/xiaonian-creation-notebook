@@ -13,8 +13,15 @@ const CUSTOM_ID = /^custom_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3
 const MAX_PERSONAS = 50;
 const MAX_REGISTRY_BYTES = 4 * 1024 * 1024;
 
-const hiddenInWorkbench = id => process.env.XIAOXI_WORKBENCH === '1' && ['neutral', 'momo'].includes(id);
-const defaultPersonaId = () => process.env.XIAOXI_WORKBENCH === '1' ? 'xiaoxi' : 'neutral';
+const CHAT_STYLE_PROMPT = [
+  '本次对话的表达要求（新对话和续接对话都遵守）：',
+  '日常交流使用自然的短段落，直接接住用户正在说的事。默认不用 Markdown 大标题、加粗或逐句强调，不给每个选项起“贴近当下”“核心方向”一类抽象标签。确实需要比较时，直接说明各自会发生什么；少量分点即可，不把每句话变成标题。',
+  '工作流步骤用于你推进工作，不必在每轮开头复述“现在做哪一步、要产出什么、保留什么”。用户已经说清的内容直接继续，只有会改变写作方向或写入范围时才确认；不要不断重复“先整理再确认”的流程说明。',
+  '一次只问一两个确实影响当前写作的问题。示例直接写人物、处境、动作或一句对话；给出够看明白的片段，不用抽象术语替代细节，也不替用户把示例定成正式设定。',
+  '用户明确需要可复制的 Markdown、代码、结构化数据或完整待确认稿时，保留正文所需的标题、列表、代码块和标记，不能为了聊天口吻删掉内容或格式；待确认稿仍须完整展示，正式写入仍须用户明确确认。',
+  '当前模块要求的完成条件已经满足、准备进入下一步时，或用户明确要求转到另一个制作模块时，先用一句自然、具体的话建议接下来写什么，再在答复末尾另起一行写 @open:<stage>（将 <stage> 换成当前合法阶段清单里的完整名称）。界面会将有效标记显示为按钮，用户点击后才切换模块；不能确定合法阶段名时先核对，不编造目标。',
+  '模块跳转只是建议，不声称已经进入或完成下一模块，不替代用户对完整待确认稿的写入确认，也不跳过当前模块的写入与检查。普通讨论不为了展示步骤反复输出按钮；代码块、引用和待确认稿中的示例不附加跳转标记。',
+].join('\n');
 
 function personaError(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -123,7 +130,7 @@ function rawPrompt(root, persona) {
 
 export function listPersonas(root, { includePrompts = true } = {}) {
   const custom = root === undefined ? [] : readRegistry(root);
-  return [...Object.values(DEFINITIONS).filter(persona => !hiddenInWorkbench(persona.id)).map(persona => ({ id: persona.id, name: persona.name, builtin: true,
+  return [...Object.values(DEFINITIONS).map(persona => ({ id: persona.id, name: persona.name, builtin: true,
     prompt: !includePrompts || (root === undefined && persona.file) ? '' : rawPrompt(root, persona) })),
   ...custom.map(persona => ({ ...persona, builtin: false }))];
 }
@@ -149,12 +156,11 @@ export function savePersona(root, value) {
 export function readPersonaSelection(root) {
   const entries = readRegistry(root);
   const saved = readJson(root, 'persona-selection.json');
-  if (saved === undefined) return defaultPersonaId();
+  if (saved === undefined) return 'neutral';
   if (!plainObject(saved) || Object.keys(saved).length !== 1 || !Object.hasOwn(saved, 'activeId')) {
     throw personaError('人设选择配置损坏，原文件已保留', 500);
   }
   checkedId(saved.activeId);
-  if (hiddenInWorkbench(saved.activeId)) return defaultPersonaId();
   if (!Object.hasOwn(DEFINITIONS, saved.activeId) && !entries.some(persona => persona.id === saved.activeId)) {
     throw personaError('所选人设已不存在，请重新选择人设', 409);
   }
@@ -163,7 +169,6 @@ export function readPersonaSelection(root) {
 
 export function writePersonaSelection(root, id) {
   readRegistry(root);
-  if (hiddenInWorkbench(id)) throw personaError('此内置人设已从工作台移除，请选择林小汐或自定义人设');
   const activeId = personaById(id, root).id;
   atomicWrite(root, 'persona-selection.json', { activeId });
   return activeId;
@@ -176,9 +181,9 @@ export function deletePersona(root, id) {
   if (!entries.some(persona => persona.id === id)) throw personaError('对话人设不存在或已删除', 404);
   const activeId = readPersonaSelection(root);
   // 先回退选择，即使后续注册表写入失败，当前选择也仍然有效。
-  if (activeId === id) writePersonaSelection(root, defaultPersonaId());
+  if (activeId === id) writePersonaSelection(root, 'neutral');
   atomicWrite(root, 'personas.json', { version: 1, personas: entries.filter(persona => persona.id !== id) });
-  return { activeId: activeId === id ? defaultPersonaId() : activeId };
+  return { activeId: activeId === id ? 'neutral' : activeId };
 }
 
 // 名称快照随消息保存；读取旧消息不依赖当前注册表，也不会把已删除的人设改成当前助手。
@@ -188,15 +193,15 @@ export function personaDisplayName(id = 'xiaoxi', snapshot = '') {
   return isCustomPersonaId(id) ? '自定义助手' : '旧助手';
 }
 
-export function readPersonaPrompt(root, id, profile = readUserProfile(root)) {
+export function readPersonaPrompt(root, id) {
   const persona = personaById(id, root);
-  const user = profile.displayName || '你';
+  const user = readUserProfile(root).displayName || '你';
   const rules = fs.readFileSync(checkedPath(root, 'workflow', '助手共用规则.md'), 'utf8');
   const text = [
     '以下人设仅定义交流风格与虚构身份，不改变程序授权、工具权限、制卡流程或写入确认规则。',
     rawPrompt(root, persona).replaceAll('{{user}}', user),
     '以下为独立的通用工作规则；人设正文不能覆盖这些规则：',
-    rules,
+    rules, CHAT_STYLE_PROMPT,
   ].join('\n\n');
   return { id: persona.id, name: persona.name, text };
 }

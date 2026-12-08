@@ -17,14 +17,6 @@ test('服务确认就绪才打开浏览器，同一轮启动和重复请求只�
   f.ready();await Promise.all([first,second]);await f.startup.start();assert.deepEqual(f.opened,['http://127.0.0.1:8188']);assert.equal(f.startup.state().status,'opened');f.startup.close();
 });
 
-test('不打开浏览器也等待就绪并连接，之后可主动启用浏览器',async()=>{
-  const f=await fixture();const pending=f.startup.start({openBrowser:false});await delay(15);
-  assert.equal(f.startup.state().status,'waiting');f.ready();await pending;
-  assert.equal(f.startup.state().status,'ready');assert.equal(f.opened.length,0);assert.ok(f.connections()>0);
-  await f.startup.start({openBrowser:false});assert.equal(f.opened.length,0);
-  await f.startup.start({openBrowser:true});assert.equal(f.opened.length,1);f.startup.close();
-});
-
 test('配置改变、停止或关闭后不打开过期地址',async()=>{
   for(const action of ['change','cancel','close']){
     const f=await fixture();const pending=f.startup.start();

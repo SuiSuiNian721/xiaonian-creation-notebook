@@ -1,7 +1,6 @@
 const {contextBridge,ipcRenderer,webFrame,webUtils}=require('electron');
 const {companionBranding}=require('./companion-branding.cjs');
 const {installCompanionPresentation}=require('./companion-presentation.cjs');
-const {installCompanionChat}=require('./companion-chat.cjs');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const bootstrap=ipcRenderer.sendSync('ai-future:companion:bootstrap');
@@ -29,5 +28,4 @@ if(bootstrap)contextBridge.executeInMainWorld({func:config=>{
   }
 },args:[bootstrap]});
 if(bootstrap)contextBridge.executeInMainWorld({func:companionBranding,args:[bootstrap,'install']});
-if(bootstrap)contextBridge.executeInMainWorld({func:installCompanionPresentation,args:[{kind:bootstrap.kind,builtinModels:bootstrap.builtinModels,styles:readFileSync(join(__dirname,'../public-workbench/companion-native.css'),'utf8')}]});
-if(bootstrap?.kind==='chat')contextBridge.executeInMainWorld({func:installCompanionChat,args:[{kind:bootstrap.kind,character:bootstrap.character,userProfile:bootstrap.userProfile,styles:readFileSync(join(__dirname,'../public-workbench/companion-chat.css'),'utf8')}]});
+if(bootstrap)contextBridge.executeInMainWorld({func:installCompanionPresentation,args:[{kind:bootstrap.kind,styles:readFileSync(join(__dirname,'../public-workbench/companion-native.css'),'utf8')}]});

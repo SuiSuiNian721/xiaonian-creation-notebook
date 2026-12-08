@@ -10,7 +10,7 @@ import * as installationView from '../public-workbench/installation-view.js';
 import { createWorkbench } from '../framework/server.mjs';
 
 test('每个扫描入口声明具体目标，两个 ComfyUI 入口共用本体定义',()=>{
-  const expected={qq:/NapCat/,comfyui:/ComfyUI/,drawing:/ComfyUI/,training:/训练环境/,companion:/陪伴运行组件/,'mc-skin':/Python/,'mc-play':/Minecraft.*Java/};
+  const expected={qq:/NapCat/,comfyui:/ComfyUI/,drawing:/ComfyUI/,training:/Next Trainer/,'mc-skin':/Python/,'mc-play':/Minecraft.*Java/};
   for(const [id,name] of Object.entries(expected)) assert.match(moduleDefinition(id).discovery?.name || '',name,id+' 必须明确查找的组件');
   assert.deepEqual(moduleDefinition('drawing').discovery,moduleDefinition('comfyui').discovery);
 });

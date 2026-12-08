@@ -1,5 +1,5 @@
 import { mkdir, rename, lstat } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkbenchError, fields, identifier } from './contracts.mjs';
 import { checkedLocalPath, insideDirectory } from './drawing-files.mjs';
@@ -15,26 +15,13 @@ const ACTIVE=new Set(['queued','running']);
 const titles={'install-plugin':'安装插件',update:'更新 Git 版本','disable-plugin':'停用插件','enable-plugin':'启用插件',dependencies:'安装 Python 依赖',restore:'恢复快照'};
 const conflict=message=>new WorkbenchError(409,message);
 const clean=repo=>{if(repo.git?.dirty)throw conflict(`${repo.name} 存在未提交或未跟踪文件，请先处理后再操作。`);};
-const samePath=(a,b)=>!!a&&!!b&&(process.platform==='win32'?resolve(a).toLowerCase()===resolve(b).toLowerCase():resolve(a)===resolve(b));
-function includeDownload(catalog,task){
-  if(!catalog||!samePath(catalog.comfyPath,task.comfyPath))return false;
-  const model={id:digest(task.target),name:task.filename,category:task.category,path:task.target,size:task.downloadedBytes,source:task.source,sha256:task.actualSha256||null};
-  const index=catalog.models.findIndex(item=>samePath(item.path,task.target));
-  if(index===-1)catalog.models.push(model);else catalog.models[index]=model;
-  return true;
-}
 
 export class DrawingManager {
   constructor({drawing,store,dataDir,fetchImpl=fetch,runner=runManaged,isRunning,allowLocalRepositories=false,planTtlMs=15*60*1000,coordination}){
     this.drawing=drawing;this.store=store;this.directory=join(dataDir,'drawing');this.fetch=fetchImpl;this.runner=runner;this.isRunning=isRunning;this.planTtlMs=planTtlMs;
     this.coordination=coordination;
     this.repositories=new RepositoryAccess({runner,directory:this.directory,allowLocalRepositories});
-    this.downloads=new DrawingDownloads({store,directory:this.directory,config:()=>drawing.config(),fetchImpl,onCompleted:task=>{
-      if(!samePath(this.catalog?.comfyPath,task.comfyPath)&&samePath(drawing.config().comfyPath,task.comfyPath)){
-        this.catalog={at:now(),comfyPath:task.comfyPath,partial:true,models:[],repositories:[],warnings:['仅包含下载后登记的模型，尚未完整索引本机模型与插件。']};
-      }
-      if(includeDownload(this.catalog,task))this.store.setSetting('drawing.inventory',this.catalog);
-    }});
+    this.downloads=new DrawingDownloads({store,directory:this.directory,config:()=>drawing.config(),fetchImpl});
     this.snapshots=new DrawingSnapshots(this);this.catalog=store.getSetting('drawing.inventory')||null;
     this.tasks=store.getSetting('drawing.manager.tasks')||[];this.plans=new Map();this.applying=new Map();this.pending=new Set();this.controllers=new Set();this.closed=false;this.active=null;this.snapshotting=false;
     let changed=false;for(const task of this.tasks)if(ACTIVE.has(task.status)){task.status='interrupted';task.error='上次管理任务已中断，请检查环境后重新预览；不会自动重做。';task.updatedAt=now();changed=true;}if(changed)this.persist();
@@ -42,18 +29,12 @@ export class DrawingManager {
   open(){if(this.closed)throw conflict('资源管理已关闭。');}
   assertIdle(){this.open();if(this.active||this.applying.size)throw conflict('环境管理任务正在准备或运行，请等待结束后再启动 ComfyUI。');}
   persist(){this.store.setSetting('drawing.manager.tasks',this.tasks);}
-  state(){return structuredClone({inventory:samePath(this.catalog?.comfyPath,this.drawing.config().comfyPath)?this.catalog:null,downloads:this.downloads.list(),snapshots:this.snapshots.list(),tasks:this.tasks.slice().reverse()});}
+  state(){return structuredClone({inventory:this.catalog,downloads:this.downloads.list(),snapshots:this.snapshots.list(),tasks:this.tasks.slice().reverse()});}
   logs(id){identifier(id,'任务标识');const task=this.tasks.find(item=>item.id===id);if(!task)throw new WorkbenchError(404,'找不到这个管理任务。');const {title,status,error,createdAt,updatedAt}=task;return {text:task.log||'',truncated:!!task.logTruncated,task:{id,title,status,error,createdAt,updatedAt}};}
   async root(){this.open();const root=await checkedLocalPath(this.drawing.config().comfyPath);if(!isComfyDirectory(root))throw new WorkbenchError(400,'请先配置有效的 ComfyUI 本体目录。');return root;}
   async python(root,settings=this.drawing.runtime.settings()){const executable=await checkedLocalPath(settings.pythonPath||pythonForComfy(root));if(!(await lstat(executable)).isFile())throw new WorkbenchError(400,'Python 路径不是文件。');return executable;}
   track(work){this.open();const controller=new AbortController();this.controllers.add(controller);const promise=Promise.resolve().then(()=>work(controller.signal)).finally(()=>{this.controllers.delete(controller);this.pending.delete(promise);});this.pending.add(promise);return promise;}
-  inventory(){return this.track(async signal=>{
-    const comfyPath=await this.root();const downloads=this.downloads.list();const completed=new Set(downloads.filter(task=>task.status==='completed').map(task=>task.id));
-    const result=await scanInventory(comfyPath,this.repositories,{signal,downloads});this.open();if(comfyPath!==await this.root())throw conflict('扫描期间 ComfyUI 路径发生变化，请重新扫描。');
-    // 扫描期间完成的下载可能错过目录枚举，合并已发布文件，避免覆盖完成通知。
-    for(const task of this.downloads.list())if(task.status==='completed'&&!completed.has(task.id))includeDownload(result,task);
-    this.catalog=result;this.store.setSetting('drawing.inventory',result);return structuredClone(result);
-  });}
+  inventory(){return this.track(async signal=>{const comfyPath=await this.root();const result=await scanInventory(comfyPath,this.repositories,{signal,downloads:this.downloads.list()});this.open();if(comfyPath!==await this.root())throw conflict('扫描期间 ComfyUI 路径发生变化，请重新扫描。');this.catalog=result;this.store.setSetting('drawing.inventory',result);return structuredClone(result);});}
   snapshot(value={}){
     this.open();if(this.active||this.applying.size||this.snapshotting)return Promise.reject(conflict('环境管理任务或快照正在运行，请等待结束后再创建快照。'));
     this.snapshotting=true;return this.track(signal=>this.snapshots.create(value,{signal})).finally(()=>{this.snapshotting=false;});

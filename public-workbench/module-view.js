@@ -1,7 +1,6 @@
 import { escape as e, icon, moduleIcon, eventList, help } from './components.js';
 import { mountInstallation } from './installation-view.js';
 import { mountEnvironmentDiscovery } from './environment-view.js';
-import {mountModulePathPickers} from './path-picker.js';
 
 // Module views receive only the public workbench context. They never import another module.
 export function defineModuleView({ id, flow, guide, primaryLink }) {
@@ -36,7 +35,6 @@ export function defineModuleView({ id, flow, guide, primaryLink }) {
         const values = ctx.drafts.read(draftKey, m.config);
         panel.innerHTML = `<div class="configuration-layout"><section class="panel glass"><div class="panel-heading"><h2>工具配置</h2>${help('保存配置不会连接或启动工具。路径检查仅确认普通本地磁盘上的文件或目录存在，不验证模型可用性。','配置与检查说明')}</div><form id="module-config-form">${m.settings.map(field => `<div class="field"><div class="field-label"><label for="config-${e(field.key)}">${e(field.label)}</label>${field.help ? help(field.help,`${field.label}说明`) : ''}</div><input id="config-${e(field.key)}" name="${e(field.key)}" data-setting="${e(field.key)}" type="${field.type === 'url' ? 'url' : 'text'}" value="${e(values[field.key] || '')}" placeholder="${e(field.placeholder || '')}" maxlength="2048" autocomplete="off" spellcheck="false">${field.type === 'path' ? `<div class="path-result" data-path-result="${e(field.key)}"></div>` : ''}</div>`).join('')}<div class="form-actions"><p id="config-feedback" class="form-feedback" role="status"></p>${m.settings.some(f => f.type === 'path') ? '<button type="button" class="button" id="check-paths">检查路径</button>' : ''}<button type="submit" class="button primary" id="save-module-config">保存配置</button></div></form><details class="setup-guide"><summary>搭建说明</summary><ol>${guide.map(step => `<li>${e(step)}</li>`).join('')}</ol></details></section></div>`;
         const form = panel.querySelector('#module-config-form');
-        mountModulePathPickers(form,ctx,id,m.settings);
         const feedback = panel.querySelector('#config-feedback');
         const check = panel.querySelector('#check-paths');
         const currentValues = () => Object.fromEntries(m.settings.map(f => [f.key, form.elements[f.key].value]));
@@ -55,10 +53,8 @@ export function defineModuleView({ id, flow, guide, primaryLink }) {
         if (id === 'training') {
           const discovery = document.createElement('div'); form.before(discovery);
           mountEnvironmentDiscovery(discovery,{...ctx,signal},{moduleId:id,onSelect:candidate => {
-            const selected=Object.hasOwn(candidate.values,'trainerPath')?{pythonPath:'',...candidate.values}:candidate.values;
-            for (const field of m.settings) {
-              if (Object.hasOwn(selected,field.key)) form.elements[field.key].value=selected[field.key];
-            }
+            if (!Object.hasOwn(candidate.values,'trainerPath')) return;
+            form.elements.trainerPath.value=candidate.values.trainerPath;
             form.dispatchEvent(new Event('input',{bubbles:true}));
           }});
         }

@@ -13,9 +13,9 @@ test('完整陪伴接口只向已添加模块开放，原生模型桥要求独�
   t.after(async()=>{await app.close();assert.ok(resolve(directory).startsWith(resolve(tmpdir())+sep));await rm(directory,{recursive:true,force:true});});
   const api=async(path,value,method=value===undefined?'GET':'POST',headers={})=>fetch(app.url+path,{method,headers:{...(value===undefined?{}:{'content-type':'application/json'}),...headers},...(value===undefined?{}:{body:JSON.stringify(value)})});
   assert.equal((await api('/api/modules/companion/state')).status,409);
-  assert.equal((await api('/api/modules/companion/start',{})).status,409);
   await api('/api/modules/companion/enable',{});
-  assert.equal((await (await api('/api/modules/companion/resources')).json()).prerequisitesReady,true);
+  assert.equal((await api('/api/modules/companion/start',{})).status,409);
+  await installCharacterPackages(app.url,'companion');
   assert.equal((await api('/api/modules/companion/start',{})).status,200);
   assert.ok(bootstrap.token);
   const state=await api('/api/modules/companion/state');assert.equal(state.status,200);assert.equal((await state.text()).includes(bootstrap.token),false);
@@ -31,22 +31,4 @@ test('完整陪伴接口只向已添加模块开放，原生模型桥要求独�
   await api('/api/modules/companion/disable',{});assert.ok(hidden>0);
   assert.equal((await api('/internal/companion/ai/v1/models',undefined,'GET',auth)).status,403);
   await app.close();assert.equal(closed,1);
-});
-
-test('保存陪伴运行组件后启动使用该实际目录，并保留其他配置',async t=>{
-  const directory=await mkdtemp(join(tmpdir(),'ai-future-companion-binding-'));
-  const inspected=[],started=[];
-  const app=await createWorkbench({dataDir:directory,companionOptions:{inspect:path=>{inspected.push(path);return {available:true,version:'0.12.0-beta.5',installPath:path};},host:{async start(options){started.push(options.install.installPath);},async close(){}}}});
-  t.after(async()=>{await app.close();assert.ok(resolve(directory).startsWith(resolve(tmpdir())+sep));await rm(directory,{recursive:true,force:true});});
-  const api=async(path,body,method='POST')=>fetch(app.url+path,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-  await api('/api/modules/companion/enable',{});await installCharacterPackages(app.url,'companion');
-  const original={airiPath:'E:\\旧运行组件',modelPath:'E:\\人物\\Qwen.vrm',serviceUrl:'http://127.0.0.1:8000/v1'};
-  assert.equal((await api('/api/modules/companion/config',{values:original},'PUT')).status,200);
-  await fetch(app.url+'/api/modules/companion/state');
-  const selected='E:\\手工或扫描采用的运行组件';
-  const saved=await api('/api/modules/companion/config',{values:{airiPath:selected}},'PUT');assert.equal(saved.status,200);
-  assert.deepEqual((await saved.json()).config,{...original,airiPath:selected});
-  assert.deepEqual(started,[],'保存和检查位置不会启动运行端');
-  assert.equal((await api('/api/modules/companion/start',{})).status,200);
-  assert.deepEqual(inspected,[original.airiPath,selected]);assert.deepEqual(started,[selected]);
 });

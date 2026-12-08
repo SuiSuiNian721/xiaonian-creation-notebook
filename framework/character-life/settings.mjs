@@ -6,10 +6,10 @@ export const DEFAULT_SETTINGS = {
   enabled:true,
   mode:'lite',
   variableUpdates:{enabled:true,rules:[]},
-  memory:{enabled:true,autoExtract:true,continuity:true,sharing:'conversation',halfLifeDays:90,maxRecall:8,embedding:{enabled:false,baseUrl:'',model:'',apiKey:''}},
+  memory:{enabled:true,autoExtract:true,sharing:'conversation',halfLifeDays:90,maxRecall:8,embedding:{enabled:false,baseUrl:'',model:'',apiKey:''}},
   behavior:{learnStyle:true,replyMaxChars:600,proactiveEnabled:false,proactiveIntervalMinutes:120,quietStart:'22:00',quietEnd:'08:00',dailyLimit:5,groupEvery:10,typingDelayMs:0},
   automation:{qzoneEnabled:false,qzoneTool:'',helpEnabled:false,ownerId:'',balanceEnabled:false,balanceUrl:'',balanceTool:'',balancePath:'balance',lowBalance:10},
-  media:{memes:[],publicMemesEnabled:false,visionNative:'auto',localVisionEnabled:false,localVisionBaseUrl:'',localVisionModel:'',localVisionKey:'',voiceEnabled:false,voiceId:'',voiceMode:'requested',voiceTool:'',imageSearchTool:'',imageGenerationTool:'',visionTool:'',expressionMap:{}},
+  media:{memes:[],voiceEnabled:false,voiceTool:'',imageSearchTool:'',imageGenerationTool:'',visionTool:'',expressionMap:{}},
   runtime:{templatesEnabled:true,scriptsEnabled:false,dialect:'auto',worldbookBudgetChars:6000,worldbooks:[]},
   decision:{enabled:true,rules:[
     {id:'low-energy',name:'低精力简短回复',enabled:true,environment:'any',field:'energy',operator:'lte',value:30,choice:'brief',instruction:''},
@@ -56,12 +56,10 @@ export function normalizeSettings(previous, patch={}) {
     if(previous.mode===undefined)result.mode='full';
   }
   result.memory.embedding={...DEFAULT_SETTINGS.memory.embedding,...result.memory.embedding};
-  // Keep existing enabled voices unchanged until their owner chooses a delivery mode.
-  if(previous?.media?.voiceEnabled&&previous.media.voiceMode===undefined)result.media.voiceMode='always';
   for(const [section,values] of Object.entries(patch)){
     if(section==='enabled'){if(typeof values!=='boolean')throw new WorkbenchError(400,'启用状态必须是布尔值。');result.enabled=values;continue;}
     if(section==='mode'){result.mode=values;continue;}
-    fields(values,[...Object.keys(DEFAULT_SETTINGS[section]),...(section==='media'?['clearLocalVisionKey']:[])],'配置分组');
+    fields(values,Object.keys(DEFAULT_SETTINGS[section]),'配置分组');
     for(const [key,value] of Object.entries(values)){
       const fallback=DEFAULT_SETTINGS[section][key];
       if(typeof fallback==='boolean'&&typeof value!=='boolean')throw new WorkbenchError(400,'开关必须是布尔值。');
@@ -100,16 +98,6 @@ export function normalizeSettings(previous, patch={}) {
   if(!Array.isArray(r.worldbooks)||r.worldbooks.length>100)throw new WorkbenchError(400,'外部世界书最多 100 本。');
   cleanJSON(r.worldbooks,'世界书',1500000);
   const media=result.media;
-  if(!['auto','supported','unsupported'].includes(media.visionNative))throw new WorkbenchError(400,'原生视觉能力选项无效。');
-  media.localVisionBaseUrl=httpURL(media.localVisionBaseUrl);
-  media.localVisionModel=text(media.localVisionModel,'本机视觉模型',1000,{empty:true});
-  if(media.clearLocalVisionKey!==undefined&&typeof media.clearLocalVisionKey!=='boolean')throw new WorkbenchError(400,'清除视觉密钥开关无效。');
-  media.localVisionKey=media.clearLocalVisionKey?'':(!media.localVisionKey||media.localVisionKey===MASK?previous?.media?.localVisionKey??'':text(media.localVisionKey,'本机视觉密钥',4000,{empty:true}));
-  delete media.clearLocalVisionKey;
-  if(media.localVisionEnabled&&(!media.localVisionBaseUrl||!media.localVisionModel))throw new WorkbenchError(400,'启用本机视觉需要填写服务地址和模型。');
-  if(!['requested','always'].includes(media.voiceMode))throw new WorkbenchError(400,'语音发送方式无效。');
-  media.voiceId=text(media.voiceId,'共享音色',128,{empty:true});
-  if(media.voiceId&&!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(media.voiceId))throw new WorkbenchError(400,'共享音色标识无效。');
   for(const key of ['voiceTool','imageSearchTool','imageGenerationTool','visionTool'])media[key]=text(media[key],'媒体工具',128,{empty:true});
   object(media.expressionMap,'表情映射');cleanJSON(media.expressionMap,'表情映射',50000);
   if(!Array.isArray(media.memes)||media.memes.length>1000)throw new WorkbenchError(400,'表情包最多 1000 张。');
@@ -120,7 +108,6 @@ export function normalizeSettings(previous, patch={}) {
 export function publicSettings(settings) {
   const value=structuredClone(settings);
   value.memory.embedding.apiKey=value.memory.embedding.apiKey?MASK:'';
-  value.media.localVisionKey=value.media.localVisionKey?MASK:'';
   return value;
 }
 

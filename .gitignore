@@ -1,14 +1,4 @@
 node_modules/
-dist-*/
-.env
-.env.*
-!.env.example
-*.afcomponent
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-*.sqlite-journal
-.build-tools/
 data/
 dist/
 dist-aurora/
@@ -18,8 +8,6 @@ dist-workbench-launcher/
 dist-workbench-launcher-readable/
 dist-workbench-connections/
 dist-workbench-logs/
-dist-workbench-release/
-dist-workbench-thin/
 dist-workbench-companion/
 dist-workbench-companion-immersive/
 .impeccable/review/
@@ -27,7 +15,6 @@ dist-workbench-qq/
 dist-mc-play-candidate/
 dist-workbench-mc-skin/
 data-workbench/
-/角色绘图/
 qa/
 qa-output/
 artifacts/

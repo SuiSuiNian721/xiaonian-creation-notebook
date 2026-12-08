@@ -22,17 +22,6 @@ lines.on('line',line=>{
   if(message.method==='experimentalFeature/list')send({id:message.id,result:{data:[{name:'multi_agent',enabled:false},{name:'multi_agent_v2',enabled:false}]}});
   if(message.method==='turn/start'){
     send({id:message.id,result:{turn:{id:'test-turn'}}});
-    if(mode==='turn-stall')return;
-    if(mode==='slow-active'||mode==='empty-active'){
-      let index=0;
-      const timer=setInterval(()=>{
-        index++;
-        send({method:'item/reasoning/summaryTextDelta',params:{threadId:'test-thread',turnId:'test-turn',itemId:'reason',delta:mode==='slow-active'?'思考'+index:''}});
-        send({method:'item/agentMessage/delta',params:{threadId:'test-thread',turnId:'test-turn',itemId:'answer',delta:''}});
-        if(mode==='slow-active'&&index===7){clearInterval(timer);send({method:'turn/completed',params:{threadId:'test-thread',turn:{id:'test-turn',status:'completed',items:[{id:'answer',type:'agentMessage',phase:'final_answer',text:'OK'}]}}});}
-      },50);
-      return;
-    }
     send({method:'turn/completed',params:{threadId:'test-thread',turn:{id:'test-turn',status:'completed',items:[{id:'answer',type:'agentMessage',phase:'final_answer',text:'OK'}]}}});
   }
 });

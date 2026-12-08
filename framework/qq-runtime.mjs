@@ -8,8 +8,6 @@ import { fileURLToPath } from 'node:url';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { WorkbenchError, fields } from './contracts.mjs';
-import { QQProcessHost } from './qq-process.mjs';
-import {acquireResourceStorageLease,beginManagedRoot,recordManagedTree} from './resource-storage.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const QQ_PACKAGE = Object.freeze({
@@ -48,9 +46,18 @@ async function freePort() {
   const server=createServer();await new Promise((done,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',done);});
   const port=server.address().port;await new Promise(done=>server.close(done));return port;
 }
+async function terminateOwned(child) {
+  if(child.exitCode!==null)return;
+  const exited=new Promise(done=>child.once('exit',done));
+  if(process.platform==='win32'&&child.spawnfile) {
+    await new Promise(done=>{const killer=spawn('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});killer.once('error',()=>{child.kill();done();});killer.once('close',done);});
+  } else child.kill();
+  let timer;try{await Promise.race([exited,new Promise((_,reject)=>{timer=setTimeout(()=>reject(fail('尚未确认 QQ 受管进程退出，请保留窗口后重试。')),10000);})]);}finally{clearTimeout(timer);}
+}
+
 export class QQRuntime {
-  constructor({dataDir,storageDataDir=dataDir,fetchImpl=fetch,spawnImpl=spawn,processHost,extractImpl,allocatePort=freePort,packageSpec=QQ_PACKAGE,startupTimeoutMs=30000,onEvent=()=>{},coordination}) {
-    this.dataDir=resolve(dataDir);this.storageDataDir=resolve(storageDataDir);this.root=safeDirectory(join(this.dataDir,'qq'));mkdirSync(this.root,{recursive:true});
+  constructor({dataDir,fetchImpl=fetch,spawnImpl=spawn,extractImpl,allocatePort=freePort,packageSpec=QQ_PACKAGE,startupTimeoutMs=30000,onEvent=()=>{},coordination}) {
+    this.root=safeDirectory(join(resolve(dataDir),'qq'));mkdirSync(this.root,{recursive:true});
     this.file=join(this.root,'runtime.json');this.fetch=fetchImpl;this.spawn=spawnImpl;this.extract=extractImpl;this.allocatePort=allocatePort;this.package=packageSpec;
     if(coordination)this.allocatePort=()=>coordination.allocatePort(allocatePort);
     this.timeout=startupTimeoutMs;this.onEvent=onEvent;this.child=null;this.closed=false;this.credential='';this.starting=null;this.installing=null;this.generation=0;this.stopPromise=null;
@@ -60,28 +67,7 @@ export class QQRuntime {
     if(this.config.schemaVersion!==1||!account(this.config.accountId||'0')||!/^[a-f0-9-]{36}$/i.test(this.config.slotId)||!['managed','external'].includes(this.config.mode))throw fail('QQ 运行配置版本或内容无效，原配置已保留。');
     if(!existsSync(this.file))saveJson(this.file,this.config);
     this.slot=safeDirectory(join(this.root,'accounts',this.config.slotId));mkdirSync(this.slot,{recursive:true});
-    this.processHost=processHost||new QQProcessHost({slot:this.slot,spawnImpl});
     this.inspect();
-    this.ready=this.restore().catch(error=>{this.recoveryError=error;this.login.error=error instanceof WorkbenchError?error.message:'QQ 后台暂时无法恢复，请稍后重试。';});
-  }
-  async restore(){
-    if(this.config.mode!=='managed')return;
-    const state=await this.processHost.recover();if(this.closed||!state)return;
-    this.child=state;this.webPort=state.webPort;this.onebotPort=state.onebotPort;
-    this.login={sessionId:randomUUID(),status:'starting',accountId:null,nickname:'',qrcodeUrl:null,error:null};
-    await this.authenticate();if(!this.closed)await this.pollLogin({sessionId:this.login.sessionId});
-  }
-  async sync(){
-    await this.ready;if(this.closed||this.config.mode!=='managed')return;
-    if(this.syncing)return this.syncing;
-    this.syncing=(async()=>{
-      if(this.recoveryError){try{await this.restore();this.recoveryError=null;}catch(error){this.recoveryError=error;this.login.error=error instanceof WorkbenchError?error.message:'QQ 后台暂时无法恢复。';}return;}
-      if(!this.child)return;
-      const state=await this.processHost.recover();
-      if(!state){this.child=null;this.runtimeLease?.();this.runtimeLease=null;this.credential='';this.login={...this.login,sessionId:null,status:'offline',qrcodeUrl:null,error:'QQ 后台已退出，资料仍保留。'};return;}
-      await this.pollLogin({sessionId:this.login.sessionId});
-    })();
-    try{return await this.syncing;}finally{this.syncing=null;}
   }
   inspect() {
     if(this.config.installDirectory) {
@@ -97,12 +83,11 @@ export class QQRuntime {
     return {mode:this.config.mode,running:!!this.child,installation:{...this.installation},
       login:{...this.login,...(!includeQr?{qrcodeUrl:null}:{})},external:{wsUrl:this.config.wsUrl,accountId:this.config.accountId,hasToken:!!this.config.externalToken}};
   }
-  async configure(value,{beforeChange}={}) {
-    await this.ready;await this.syncing;
+  async configure(value) {
     fields(value,['mode','installDirectory','wsUrl','token','accountId','clearToken']);
     if(this.closed)throw fail('QQ 运行端正在关闭。');
-    if(this.starting||this.installing||this.stopPromise)throw fail('QQ 正在切换状态，请稍后修改运行配置。');
-    const generation=this.generation,original=JSON.stringify(this.config);
+    if(this.child||this.starting||this.installing||this.stopPromise)throw fail('请先断开 QQ，再修改运行配置。');
+    const generation=++this.generation;
     const next={...this.config};
     if(value.mode!==undefined){if(!['managed','external'].includes(value.mode))throw fail('请选择受管运行端或已有正向网关。',400);next.mode=value.mode;}
     if(value.installDirectory!==undefined)next.installDirectory=safeDirectory(value.installDirectory);
@@ -121,14 +106,8 @@ export class QQRuntime {
     if(next.mode==='external'&&(!next.wsUrl||!account(next.accountId)))throw fail('已有网关需要地址和预期机器人 QQ 号。',400);
     if(value.installDirectory!==undefined){
       await this.verify(next.installDirectory);
-      if(this.closed||generation!==this.generation||original!==JSON.stringify(this.config)||this.starting||this.installing||this.stopPromise)throw fail('QQ 运行状态或配置已变化，请重新选择组件。');
+      if(this.closed||generation!==this.generation||this.child||this.starting||this.installing||this.stopPromise)throw fail('QQ 运行状态或配置已变化，请重新选择组件。');
     }
-    if(JSON.stringify(next)===JSON.stringify(this.config))return this.state();
-    if((this.child||this.recoveryError)&&!beforeChange)throw fail('请先停止 QQ，再修改运行配置。');
-    if(beforeChange)await beforeChange();
-    if(original!==JSON.stringify(this.config))throw fail('QQ 配置已经变化，请核对后重新保存。');
-    if(this.closed||this.child||this.recoveryError||this.starting||this.installing||this.stopPromise)throw fail('QQ 尚未停止，运行配置未修改。');
-    ++this.generation;
     saveJson(this.file,next);this.config=next;this.inspect();return this.state();
   }
   async verify(directory=this.config.installDirectory) {
@@ -145,8 +124,7 @@ export class QQRuntime {
     return true;
   }
   async install({directory,signal,report=()=>{}}) {
-    await this.ready;
-    if(this.closed||this.child||this.recoveryError||this.starting)throw fail('QQ 正在运行或工作台正在关闭，暂不能安装。');
+    if(this.closed||this.child||this.starting)throw fail('QQ 正在运行或工作台正在关闭，暂不能安装。');
     if(this.installing)return this.installing;
     const base=safeDirectory(directory),target=join(base,'NapCat-'+this.package.version);
     const run=async()=>{
@@ -167,15 +145,13 @@ export class QQRuntime {
         await pipeline(response.body,meter,createWriteStream(archive,{flags:'wx'}),{signal:cancelled});
         if(digest.digest('hex')!==this.package.sha256)throw fail('QQ 安装包 SHA256 校验失败，未发布安装内容。',502);
         this.installation.status='extracting';report({stage:'校验完成，正在解压',completedBytes:size,totalBytes:size});
-        await mkdir(staging);const ownership=await beginManagedRoot({dataDir:this.storageDataDir,root:staging});
+        await mkdir(staging);
         if(this.extract)await this.extract(archive,staging,cancelled);
         else await this.runExtractor(archive,staging,cancelled);
         cancelled.throwIfAborted();const files={};
         for(const file of criticalFiles){const path=join(staging,file);safeDirectory(dirname(path));if(lstatSync(path).isSymbolicLink())throw fail('QQ 安装包包含不支持的链接。');files[file]=hash(await readFile(path));}
         await writeFile(join(staging,manifestName),JSON.stringify({schemaVersion:1,version:this.package.version,packageSha256:this.package.sha256,files},null,2)+'\n',{encoding:'utf8'});
-        await this.verify(staging);cancelled.throwIfAborted();await rename(staging,target);
-        await recordManagedTree({dataDir:this.storageDataDir,ownership:{...ownership,root:target},id:'qq-runtime-'+hash(target),name:'NapCat '+this.package.version,family:'qq'});
-        cancelled.throwIfAborted();this.config.installDirectory=target;saveJson(this.file,this.config);
+        await this.verify(staging);cancelled.throwIfAborted();await rename(staging,target);cancelled.throwIfAborted();this.config.installDirectory=target;saveJson(this.file,this.config);
         this.installation={status:'ready',version:this.package.version,installDirectory:target,progress:1,error:null};
         this.onEvent({kind:'qq.runtime.installed',message:'QQ 独立运行端已安装并通过校验。'});
       }catch(error){this.installation.status='error';this.installation.error=cancelled.aborted?'QQ 安装已中断。':error instanceof WorkbenchError?error.message:'QQ 安装失败，请检查安装位置和网络。';throw fail(this.installation.error,502);}
@@ -184,7 +160,7 @@ export class QQRuntime {
         for(const path of [archive,staging]){const child=relative(base,resolve(path));if(child&&child!=='..'&&!child.startsWith('..'+sep)&&!isAbsolute(child))await rm(path,{recursive:true,force:true}).catch(()=>{});}
       }
     };
-    const release=acquireResourceStorageLease(this.storageDataDir,'qq');this.installing=run();try{return await this.installing;}finally{this.installing=null;release();}
+    this.installing=run();try{return await this.installing;}finally{this.installing=null;}
   }
   async runExtractor(archive,destination,signal) {
     await new Promise((done,reject)=>{
@@ -197,17 +173,14 @@ export class QQRuntime {
     });
   }
   async startLogin() {
-    await this.ready;
     if(this.closed)throw fail('QQ 运行端正在关闭。');
     if(this.stopPromise)throw fail('QQ 正在停止，请稍后重新扫码。');
     if(this.installing)throw fail('QQ 组件正在安装，请等待安装完成。');
     if(this.config.mode!=='managed')throw fail('已有网关请在其管理界面扫码，再连接正向 WebSocket。');
     if(this.starting)return this.starting;
-    if(this.recoveryError||this.syncing){await this.sync();if(this.recoveryError)throw this.recoveryError;}
-    if(this.child&&this.login.sessionId){await this.authenticate();return this.pollLogin({sessionId:this.login.sessionId});}
+    if(this.child&&this.login.sessionId)return this.pollLogin({sessionId:this.login.sessionId});
     const generation=++this.generation;
-    // Launch holds the lease until the persistent daemon process record takes over.
-    this.runtimeLease ||= acquireResourceStorageLease(this.storageDataDir,'qq');this.starting=this.launch(generation);try{return await this.starting;}finally{this.starting=null;this.runtimeLease?.();this.runtimeLease=null;}
+    this.starting=this.launch(generation);try{return await this.starting;}finally{this.starting=null;}
   }
   async launch(generation) {
     const current=()=>{if(generation!==this.generation||this.closed)throw fail('QQ 登录已取消或工作台已关闭。');};
@@ -225,9 +198,13 @@ export class QQRuntime {
     const env={};for(const key of ['PATH','SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA'])if(process.env[key])env[key]=process.env[key];
     Object.assign(env,{NAPCAT_QQ_DATA_DIR:dataPath,NAPCAT_WORKDIR:workPath});
     this.login={sessionId:randomUUID(),status:'starting',accountId:null,nickname:'',qrcodeUrl:null,error:null};
-    try{this.child=await this.processHost.start({command:join(this.config.installDirectory,'node.exe'),args:[join(this.config.installDirectory,'index.js')],options:{cwd:this.config.installDirectory,env,windowsHide:true,stdio:'ignore'},webPort:this.webPort,onebotPort:this.onebotPort});}
-    catch(error){throw error instanceof WorkbenchError?error:fail('无法启动 QQ 独立运行端，请检查组件。',503);}
-    this.credential='';current();
+    const child=this.spawn(join(this.config.installDirectory,'node.exe'),[join(this.config.installDirectory,'index.js')],{cwd:this.config.installDirectory,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+    this.child=child;this.credential='';
+    // 上游原始日志可能含二维码、令牌或消息；只消费，不写入工作台日志。
+    child.stdout?.on('data',()=>{});child.stderr?.on('data',()=>{});
+    child.once('error',()=>{if(this.child===child){this.login.status='error';this.login.error='无法启动 QQ 独立运行端，请重新检查组件。';if(!child.pid){this.child=null;this.credential='';}}});
+    const released=()=>{if(this.child===child){this.child=null;this.credential='';if(this.login.status!=='error')this.login.status='offline';this.login.qrcodeUrl=null;}};
+    child.once('exit',released);child.once('close',released);
     const deadline=Date.now()+this.timeout;
     while(Date.now()<deadline){
       if(generation!==this.generation||this.closed)throw fail('QQ 登录已取消。');
@@ -235,7 +212,7 @@ export class QQRuntime {
       try{await this.authenticate();return await this.pollLogin({sessionId:this.login.sessionId});}catch(error){if(generation!==this.generation)throw fail('QQ 登录已取消。');}
       await new Promise(done=>setTimeout(done,250));
     }
-    throw fail('QQ 管理端暂未就绪，已保留后台进程，请稍后重接或停止 QQ。',503);
+    await this.stop();throw fail('QQ 运行端启动超时，请检查安装组件后重试。',503);
   }
   async request(path,value={},authenticated=true) {
     const response=await this.fetch('http://127.0.0.1:'+this.webPort+'/api/'+path,{method:'POST',redirect:'error',
@@ -250,7 +227,7 @@ export class QQRuntime {
     if(typeof data?.Credential!=='string'||!data.Credential)throw fail('QQ 管理端认证失败。',502);this.credential=data.Credential;
   }
   current(sessionId) {
-    if(this.closed||!this.child||!sessionId||sessionId!==this.login.sessionId)throw fail('QQ 登录会话已失效，请重新连接登录端。');
+    if(!this.child||!sessionId||sessionId!==this.login.sessionId)throw fail('QQ 登录会话已失效，请重新扫码。');
   }
   async pollLogin({sessionId}={}) {
     this.current(sessionId);const generation=this.generation;
@@ -263,13 +240,9 @@ export class QQRuntime {
       if(this.config.accountId&&this.config.accountId!==id){this.login.status='identity_mismatch';this.login.error='实际 QQ 账号与已绑定账号不一致，请断开后重新配置。';throw fail(this.login.error);}
       if(this.login.status!=='online') {
         const config={network:{httpServers:[],httpSseServers:[],httpClients:[],websocketClients:[],plugins:[],websocketServers:[{name:'AI-Future-Workbench',enable:true,host:'127.0.0.1',port:this.onebotPort,messagePostFormat:'array',reportSelfMessage:false,token:this.config.onebotToken,enableForcePushEvent:true,debug:false,heartInterval:15000}]}};
-        let saved;try{saved=JSON.parse(readFileSync(join(this.slot,'napcat/config/onebot11_'+id+'.json'),'utf8'));}catch{}
-        const existing=saved?.network?.websocketServers?.find(server=>server.name==='AI-Future-Workbench');
-        if(!existing?.enable||existing.host!=='127.0.0.1'||existing.port!==this.onebotPort||existing.token!==this.config.onebotToken)await this.request('OB11Config/SetConfig',{config:JSON.stringify(config)});
-        this.current(sessionId);
+        await this.request('OB11Config/SetConfig',{config:JSON.stringify(config)});this.current(sessionId);
       }
-      if(this.config.accountId!==id){this.config.accountId=id;saveJson(this.file,this.config);}
-      this.login={sessionId,status:'online',accountId:id,nickname:String(info.nick??info.nickname??''),qrcodeUrl:null,error:null};
+      this.config.accountId=id;saveJson(this.file,this.config);this.login={sessionId,status:'online',accountId:id,nickname:String(info.nick??info.nickname??''),qrcodeUrl:null,error:null};
     }else{
       let qr=status?.qrcodeurl;
       if(!qr){try{qr=(await this.request('QQLogin/GetQQLoginQrcode'))?.qrcode;}catch{}}
@@ -297,11 +270,10 @@ export class QQRuntime {
   }
   async stop() {
     if(this.stopPromise)return this.stopPromise;
-    this.stopPromise=(async()=>{
-      await this.ready;++this.generation;this.login={...this.login,sessionId:null,status:'logged_out',qrcodeUrl:null};
-      if(this.config.mode==='managed')await this.processHost.stop();this.child=null;this.runtimeLease?.();this.runtimeLease=null;this.recoveryError=null;this.credential='';
-    })();
+    ++this.generation;this.login={...this.login,sessionId:null,status:'logged_out',qrcodeUrl:null};
+    const child=this.child;
+    this.stopPromise=(async()=>{if(child)await terminateOwned(child);if(this.child===child)this.child=null;this.credential='';})();
     try{await this.stopPromise;}finally{this.stopPromise=null;}
   }
-  async close(){this.closed=true;++this.generation;this.abort.abort();try{await this.processHost.close();await this.installing?.catch(()=>{});}finally{this.runtimeLease?.();this.runtimeLease=null;}}
+  async close(){this.closed=true;this.abort.abort();await this.stop();await this.installing?.catch(()=>{});}
 }

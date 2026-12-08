@@ -4,11 +4,9 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { moduleDefinitions, defaultConfig } from './registry.mjs';
-import { characterBundle, importedCharacter, WorkbenchError } from './contracts.mjs';
+import { characterBundle, WorkbenchError } from './contracts.mjs';
 import { drawingConfig } from './drawing-config.mjs';
-import {characterAvatar,validateAvatar} from './user-profile.mjs';
 const configurationOwner = id => id === 'comfyui' ? 'drawing' : id;
-const deletedCharacterSetting = id => `character.deleted.${id}`;
 
 export class WorkbenchStore {
   constructor(dataDir) {
@@ -97,15 +95,6 @@ export class WorkbenchStore {
     this.event({ moduleId: id, kind: 'module.config.saved', message: '模块配置已保存。' });
   }
 
-  saveDrawingConfiguration(values, runtimeSettings) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      this.saveConfig('drawing', values);
-      this.setSetting('drawing.runtime', runtimeSettings);
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-  }
-
   applyChecks(id, configRevision, checks) {
     id = configurationOwner(id);
     // 检查期间用户可能已经修改配置，旧结果不能覆盖新的配置状态。
@@ -115,15 +104,14 @@ export class WorkbenchStore {
     return this.module(id).checks;
   }
 
-  character(id, { includeDeleted = false } = {}) {
+  character(id) {
     const row = this.db.prepare('SELECT * FROM characters WHERE id = ?').get(id);
-    if (!row || (!includeDeleted && this.getSetting(deletedCharacterSetting(id)))) return null;
+    if (!row) return null;
     const assets = this.db.prepare('SELECT * FROM assets WHERE character_id = ? ORDER BY rowid').all(id).map(asset => ({
       id: asset.id, kind: asset.kind, name: asset.name, moduleId: asset.module_id,
       characterId: asset.character_id, ...(asset.ref ? { ref: asset.ref } : {}),
     }));
-    const character={ id: row.id, name: row.name, description: row.description, revision: row.revision, updatedAt: row.updated_at, raw: JSON.parse(row.raw), assets };
-    return {...character,avatar:characterAvatar(character)};
+    return { id: row.id, name: row.name, description: row.description, revision: row.revision, updatedAt: row.updated_at, raw: JSON.parse(row.raw), assets };
   }
 
   requireCharacter(id) {
@@ -132,58 +120,10 @@ export class WorkbenchStore {
     return character;
   }
 
-  deletedCharacters() {
-    return this.db.prepare('SELECT c.id, s.value FROM characters c JOIN settings s ON s.name = ? || c.id ORDER BY s.rowid DESC')
-      .all('character.deleted.').map(row => ({ ...this.character(row.id, { includeDeleted: true }), deletedAt: JSON.parse(row.value).deletedAt }));
-  }
-
-  archiveCharacter(id) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      if (!this.character(id, { includeDeleted: true })) throw new WorkbenchError(404, '找不到这个角色。');
-      const setting = deletedCharacterSetting(id);
-      if (!this.getSetting(setting)) {
-        this.setSetting(setting, { deletedAt: new Date().toISOString() });
-        if (this.getSetting('selectedCharacterId') === id) this.setSetting('selectedCharacterId', null);
-        this.event({ characterId: id, kind: 'character.archived', message: '角色已移入已删除角色，资料仍保留，可随时恢复。' });
-      }
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-    return { deleted: true, archived: true, id };
-  }
-
-  restoreCharacter(id) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const character = this.character(id, { includeDeleted: true });
-      if (!character) throw new WorkbenchError(404, '找不到这个角色。');
-      const restored = this.db.prepare('DELETE FROM settings WHERE name = ?').run(deletedCharacterSetting(id));
-      if (restored.changes) this.event({ characterId: id, kind: 'character.restored', message: '角色已恢复到资料库。' });
-      this.db.exec('COMMIT');
-      return character;
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-  }
-
-  setCharacterAvatar(id,avatar){
-    const character=this.requireCharacter(id),raw=structuredClone(character.raw);
-    const value=validateAvatar(avatar);
-    if(character.avatar===value)return character;
-    raw.extensions={...raw.extensions,workbenchAvatar:value};
-    const next={...character,raw,revision:character.revision+1};
-    try{importedCharacter({document:characterBundle(next)});}
-    catch(error){if(error instanceof WorkbenchError)throw new WorkbenchError(400,'头像与人设合计过大或格式无效。请从“更换头像”选择图片以生成缩略图，或缩减角色原始资料。');throw error;}
-    this.db.prepare('UPDATE characters SET raw = ?, revision = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(raw),next.revision,new Date().toISOString(),id);
-    return this.requireCharacter(id);
-  }
-
   saveCharacter(character, imported = false) {
-    const existing = this.character(character.id, { includeDeleted: true });
+    const existing = this.character(character.id);
     if (existing) {
       if (!isDeepStrictEqual(characterBundle(existing).character, characterBundle(character).character)) throw new WorkbenchError(409, '已有相同标识的角色，但内容或版本不同。请先解决冲突，原角色未被覆盖。');
-      if (this.getSetting(deletedCharacterSetting(character.id))) {
-        if (imported) return this.restoreCharacter(character.id);
-        throw new WorkbenchError(409, '这个角色已移入已删除角色，请先恢复，或重新导入相同角色资料包。');
-      }
       return existing;
     }
     const at = new Date().toISOString();
@@ -231,7 +171,7 @@ export class WorkbenchStore {
         const { configRevision, ...current } = this.module(definition.id);
         return { ...definition, ...current };
       }),
-      characters: this.db.prepare('SELECT id FROM characters ORDER BY rowid').all().map(row => this.character(row.id)).filter(Boolean),
+      characters: this.db.prepare('SELECT id FROM characters ORDER BY rowid').all().map(row => this.character(row.id)),
       selectedCharacterId: this.getSetting('selectedCharacterId'), preferences: this.getSetting('preferences'),
       moduleGuides: this.getSetting('moduleGuides'),
       events: this.events(), tasks: [],

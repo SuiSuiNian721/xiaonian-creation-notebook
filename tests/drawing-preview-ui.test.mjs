@@ -12,9 +12,8 @@ import { createWorkbench } from '../framework/server.mjs';
 const electron = process.env.AI_FUTURE_ELECTRON || 'F:\\小汐的研究日志\\node_modules\\electron\\dist\\electron.exe';
 const png = process.env.DRAWING_PREVIEW_UI_PNG ? readFileSync(process.env.DRAWING_PREVIEW_UI_PNG) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfJkAAAAASUVORK5CYII=', 'base64');
 async function run() {
-  const { app, BrowserWindow, session } = createRequire(import.meta.url)('electron');
+  const { app, BrowserWindow } = createRequire(import.meta.url)('electron');
   app.setPath('userData', join(process.env.DRAWING_PREVIEW_UI_DIR, 'profile')); app.on('window-all-closed', () => {}); await app.whenReady();
-  session.defaultSession.setSpellCheckerEnabled(false); session.defaultSession.setSpellCheckerLanguages([]);
   let socket, submitted, completed = false;
   class Socket extends EventTarget { constructor() { super(); this.readyState = 1; socket = this; } close() { this.readyState = 3; this.dispatchEvent(new Event('close')); } }
   const info = { EmptyImage: { input: { required: {} } }, SaveImage: { input: { required: { images: ['IMAGE'], filename_prefix: ['STRING'] } }, output_node: true } };
@@ -31,7 +30,7 @@ async function run() {
   const backend = await createWorkbench({ dataDir: join(process.env.DRAWING_PREVIEW_UI_DIR, 'data'), drawingOptions, instanceOptionsFactory: () => ({ drawingOptions }) });
   let scope = '';
   const api = async (path, body) => { const res = await fetch(backend.url + scope + '/api/modules/drawing' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); assert.ok(res.ok, await res.clone().text()); return res.json(); };
-  const window = new BrowserWindow({ show: false, width: 1440, height: 1000, webPreferences: { offscreen: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+  const window = new BrowserWindow({ show: false, width: 1440, height: 1000, webPreferences: { offscreen: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
   const errors = []; window.webContents.on('console-message', event => { if (/Uncaught|TypeError|ReferenceError/.test(event.message)) errors.push(event.message); });
   const js = source => window.webContents.executeJavaScript(source), pause = ms => new Promise(r => setTimeout(r, ms));
   const capture = async (output, name) => {
@@ -74,22 +73,17 @@ async function run() {
     await wait("document.querySelectorAll('.drawing-job').length===2"); assert.equal(submitted.extra_data.preview_method, 'none');
     if (output) await capture(output, 'completed-fixture.png');
     assert.deepEqual(errors, []); console.log('DRAWING_PREVIEW_UI_PASS');
-  } finally { window.destroy(); await session.defaultSession.closeAllConnections(); await backend.close(); }
+  } finally { window.destroy(); await backend.close(); app.quit(); }
 }
-if (process.env.DRAWING_PREVIEW_UI_CHILD === '1') run().then(() => createRequire(import.meta.url)('electron').app.quit(), error => { console.error(error); createRequire(import.meta.url)('electron').app.exit(1); });
+if (process.env.DRAWING_PREVIEW_UI_CHILD === '1') run().catch(error => { console.error(error); process.exit(1); });
 else test('桌面任务预览更新保留图片节点与焦点，完成后显示正式作品，关闭选项生效', { skip: !existsSync(electron) }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'drawing-preview-ui-'));
-  const env = { ...process.env, DRAWING_PREVIEW_UI_CHILD: '1', DRAWING_PREVIEW_UI_DIR: directory }; delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [fileURLToPath(import.meta.url)], { env, windowsHide: true }); let text = '', closed = false;
-  const closure = new Promise(done => child.once('close', code => { closed = true; done(code); }));
-  t.after(async () => {
-    if (!closed) child.kill(); await closure;
-    assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep));
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  });
+  t.after(async () => { assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); await rm(directory, { recursive: true, force: true }); });
   await new Promise((resolveTest, reject) => {
+    const env = { ...process.env, DRAWING_PREVIEW_UI_CHILD: '1', DRAWING_PREVIEW_UI_DIR: directory }; delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(electron, [fileURLToPath(import.meta.url)], { env, windowsHide: true }); let text = '';
     child.stdout.on('data', chunk => { text += chunk; }); child.stderr.on('data', chunk => { text += chunk; });
     const timer = setTimeout(() => { child.kill(); reject(new Error('Electron QA 超时\n' + text)); }, 40000);
-    child.once('error', error => { clearTimeout(timer); reject(error); }); closure.then(code => { clearTimeout(timer); code === 0 && text.includes('DRAWING_PREVIEW_UI_PASS') ? resolveTest() : reject(new Error(text)); });
+    child.once('error', error => { clearTimeout(timer); reject(error); }); child.once('exit', code => { clearTimeout(timer); code === 0 && text.includes('DRAWING_PREVIEW_UI_PASS') ? resolveTest() : reject(new Error(text)); });
   });
 });

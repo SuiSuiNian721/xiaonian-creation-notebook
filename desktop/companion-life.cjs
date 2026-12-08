@@ -16,11 +16,9 @@ async function nativeLifeActions(value) {
   const cards = stores?.get('airi-card'), sessions = stores?.get('chat-session');
   let mapping = {}; try { mapping = JSON.parse(localStorage.getItem('ai-future/workbench-character-cards') || '{}'); } catch {}
   if (mapping[value.characterId] !== cards?.activeCardId || sessions?.activeSessionId !== value.conversationId) return [];
-  const sourceCurrent=()=>!value.userSourceId||(sessions?.getSessionMessages?.(value.conversationId)?.findLast(message=>message.role==='user')?.id===value.userSourceId&&(value.generation===undefined||sessions?.getSessionGeneration?.(value.conversationId)===value.generation));
-  if(!sourceCurrent())return [];
   const results = [];
   for (const action of value.actions || []) {
-    if (mapping[value.characterId] !== cards?.activeCardId || sessions?.activeSessionId !== value.conversationId||!sourceCurrent()) break;
+    if (mapping[value.characterId] !== cards?.activeCardId || sessions?.activeSessionId !== value.conversationId) break;
     try {
       if (['expression', 'motion'].includes(action.type)) {
         const control = stores.get('llm-streaming-control');
@@ -32,17 +30,7 @@ async function nativeLifeActions(value) {
         results.push({ type: action.type, status: 'dispatched' });
       } else if (['voice', 'record', 'audio'].includes(action.type)) {
         if (action.url && /^https?:\/\/[^\r\n\0]+$/i.test(action.url)) {
-          globalThis.__workbenchVoicePlayback?.stop?.();
-          const audio=new Audio(action.url),generation=sessions?.getSessionGeneration?.(value.conversationId);
-          const lastUser=sessions?.getSessionMessages?.(value.conversationId)?.findLast(message=>message.role==='user')?.id;
-          let timer;
-          const playback={stop(){audio.pause();if(timer!==undefined)clearInterval(timer);if(globalThis.__workbenchVoicePlayback===playback)globalThis.__workbenchVoicePlayback=null;}};
-          globalThis.__workbenchVoicePlayback=playback;
-          const current=()=>sourceCurrent()&&mapping[value.characterId]===cards?.activeCardId&&sessions?.activeSessionId===value.conversationId&&sessions?.getSessionGeneration?.(value.conversationId)===generation&&sessions?.getSessionMessages?.(value.conversationId)?.findLast(message=>message.role==='user')?.id===lastUser;
-          audio.addEventListener('ended',()=>playback.stop(),{once:true});audio.addEventListener('error',()=>playback.stop(),{once:true});
-          timer=setInterval(()=>{if(!current())playback.stop();},100);
-          try{await audio.play();if(!current())playback.stop();}catch(error){playback.stop();throw error;}
-          results.push({ type: action.type, status: 'playing' });
+          await new Audio(action.url).play(); results.push({ type: action.type, status: 'playing' });
         } else {
           const speech = stores.get('speech-runtime');
           if (!speech?.isHost?.() || typeof action.text !== 'string' || !action.text) { results.push({ type: action.type, status: 'unavailable' }); continue; }
@@ -81,7 +69,6 @@ async function nativeConfirmReply(value) {
   while (Date.now() < deadline) {
     if (mapping[value.characterId] !== cards?.activeCardId || sessions?.activeSessionId !== value.conversationId || sessions?.getSessionGeneration?.(value.conversationId) !== value.generation) return false;
     const messages = sessions.getSessionMessages(value.conversationId);
-    if(messages.findLast(message=>message.role==='user')?.id!==value.sourceId)return false;
     const index = messages.findIndex(message => message.role === 'user' && message.id === value.sourceId);
     if (index < 0) return false;
     for (const message of messages.slice(index + 1)) {

@@ -28,67 +28,6 @@ test('新角色默认轻量，旧持久化配置缺少 mode 则补全为完整�
   assert.equal(normalizeSettings(undefined,{}).mode,'lite');
 });
 
-for(const mode of ['lite','full'])test(`${mode} 内置表情支持标记和信封动作，目录外标识无媒体，自定义表情保留`,async t=>{
-  const {life,character,route}=await fixture(t);
-  life.configure(character.id,{mode,media:{publicMemesEnabled:true,memes:[{id:'custom',name:'自定义',url:'https://example.invalid/custom.gif',tags:['开心']}]}});
-  const context=await life.context({...route,latestInput:'开心 猫猫 搓手'});
-  assert.match(context.prompt,/sticker:/);assert.ok(context.prompt.length<20000);
-  const id=life.memes.candidates('开心 猫猫 搓手')[0].id;
-  const marked=await life.processOutput({...route,context,text:`好呀[sticker:${id}]`});
-  assert.equal(marked.text,'好呀');assert.equal(marked.actions.length,1);assert.equal(marked.actions[0].memeId,id);
-  const envelope=await life.processOutput({...route,context,text:JSON.stringify({reply:'好的',actions:[{type:'meme',id:'custom'},{type:'meme',id:'https://evil.example/a.gif'}]})});
-  assert.equal(envelope.actions.length,1);assert.equal(envelope.actions[0].url,'https://example.invalid/custom.gif');
-  life.confirmMemes(character.id,route,marked.actions);
-  const repeated=await life.processOutput({...route,context,text:`好呀[sticker:${id}]`});assert.deepEqual(repeated.actions,[]);
-  life.configure(character.id,{media:{publicMemesEnabled:false}});
-  const disabled=await life.processOutput({...route,context:await life.context(route),text:`好呀[sticker:${id}]`});assert.deepEqual(disabled.actions,[]);
-});
-
-test('直接full QQ context继续调用既有视觉工具，预演和精简不调用',async t=>{
-  const {life,character,route}=await fixture(t);const requests=[];
-  life.fetch=async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return Response.json({description:'LEGACY_VISION_DESCRIPTION'});};
-  const tool=life.saveTool(character.id,{name:'原视觉工具',kind:'vision',enabled:true,url:'http://localhost:9/vision'});
-  life.configure(character.id,{mode:'full',media:{visionTool:tool.id}});
-  const args={...route,latestInput:'这是什么',attachments:[{type:'image',url:'https://example.invalid/image.png'}]};
-  assert.match((await life.context(args)).prompt,/LEGACY_VISION_DESCRIPTION/);assert.equal(requests.length,1);
-  await life.context({...args,preview:true});assert.equal(requests.length,1);
-  life.configure(character.id,{mode:'lite'});await life.context(args);assert.equal(requests.length,1);
-});
-
-for(const explicit of [false,true])test(`full共享语音${explicit?'显式动作回退':'自动'}只朗读去掉表情标记的正文`,async t=>{
-  const {life,character,route}=await fixture(t),voices=[];
-  life.sharedVoice=async value=>{voices.push(value.text);return {type:'record',voiceId:'voice',url:'https://audio.example/voice.wav'};};
-  life.configure(character.id,{mode:'full',media:{voiceEnabled:true,voiceId:'voice',voiceMode:'always',memes:[{id:'wave',name:'挥手',url:'https://image.example/wave.gif',tags:[]}]}});
-  const context=await life.context({...route,latestInput:'你好'});
-  const text=explicit?JSON.stringify({reply:'你好[sticker:wave]',actions:[{type:'voice'}]}):'你好[sticker:wave]';
-  const result=await life.processOutput({...route,context,text});assert.equal(result.text,'你好');assert.deepEqual(voices,['你好']);
-});
-
-for(const target of ['shared','companion','http'])test(`full显式${target}语音文本去掉表情控制标记，普通措辞保留且不新增图片动作`,async t=>{
-  const {life,character,route}=await fixture(t),voices=[];
-  if(target==='shared')life.sharedVoice=async value=>{voices.push(value.text);return {type:'record',url:'https://audio.example/voice.wav'};};
-  const voiceTool=target==='http'?life.saveTool(character.id,{name:'HTTP声音',kind:'voice',enabled:true,url:'http://localhost:9/voice'}).id:'';
-  if(target==='http')life.fetch=async(_url,options)=>{voices.push(JSON.parse(options.body).text);return Response.json({url:'https://audio.example/voice.wav'});};
-  life.configure(character.id,{mode:'full',media:{voiceEnabled:true,voiceId:target==='shared'?'voice':'',voiceMode:'always',voiceTool,memes:[{id:'wave',name:'挥手',url:'https://image.example/wave.gif',tags:[]}]}});
-  const args={...route,moduleId:target==='companion'?'companion':'qq'},context=await life.context({...args,latestInput:'朗读'});
-  for(const content of ['晚安[sticker:wave]，明天见 [微笑]','晚安，明天见 [微笑]']){
-    const result=await life.processOutput({...args,context,text:JSON.stringify({reply:'晚安',actions:[{type:'voice',text:content}]})});
-    assert.equal(result.text,'晚安');assert.equal(result.actions.some(action=>action.type==='image'),false);
-    if(target==='companion')voices.push(result.actions[0].text);
-  }
-  assert.deepEqual(voices,['晚安，明天见 [微笑]','晚安，明天见 [微笑]']);
-});
-
-for(const mode of ['lite','full'])test(`${mode}自定义表情按名称标签匹配全目录后限制候选，无匹配时有限回退`,async t=>{
-  const {life,character,route}=await fixture(t);
-  const memes=Array.from({length:8},(_,index)=>({id:'custom'+index,name:index===4?'准备睡觉':'开心'+index,url:`https://image.example/${index}.gif`,tags:index===4?['晚安','睡觉']:['开心']}));
-  life.configure(character.id,{mode,media:{memes}});
-  const matched=await life.context({...route,latestInput:'晚安睡觉'});
-  assert.match(matched.prompt,/custom4/);assert.doesNotMatch(matched.prompt,/custom0/);
-  const fallback=await life.context({...route,latestInput:'unmatched-topic'});
-  assert.match(fallback.prompt,/custom0/);assert.equal((fallback.prompt.match(/"id":"custom\d+"/g)??[]).length,4);
-});
-
 test('轻量实际提示仅含基础人设和记忆，高级资料休眠且输出不执行工具变量和媒体',async t=>{
   const {life,character,route,calls}=await fixture(t);
   life.saveMemory(character.id,{content:'MEMORY_MARK',pinned:true});
@@ -241,13 +180,4 @@ test('精简预演与后台记忆整理统一使用文字策略，包括全局�
   const turnId=life.rememberOutput({id:character.id,scope:'companion:native',mode:'lite',configRevision:life.configRevision(character.id)});
   await life.observe({character,moduleId:'companion',conversationId:'native',turnId,input:'你好',reply:'你好',sourceId:'pending-lite'});
   assert.equal(calls[0][1].policy,'chat-only');
-});
-
-test('完整陪伴的观察整理固定使用文字策略，完整状态与记忆仍在同一次请求提取',async t=>{
-  const {life,character,calls}=await fixture(t,async()=>({text:JSON.stringify({memories:[{content:'对方喜欢红茶',kind:'preference',category:'trait',reality:'real',confidence:'explicit',sourceQuote:'我喜欢红茶'}],summary:'聊到饮品',state:{moodValue:55},diary:'聊了红茶'})}));
-  life.configure(character.id,{mode:'full'});
-  await life.observe({character,moduleId:'companion',conversationId:'native',userId:'owner',input:'我喜欢红茶',reply:'记下了',sourceId:'full-memory'});
-  assert.equal(calls.length,1);assert.equal(calls[0][1].policy,'chat-only');assert.equal(calls[0][1].moduleId,'companion');
-  assert.equal(life.state(character.id).moodValue,55);assert.equal(life.view(character.id).memories[0].content,'对方喜欢红茶');
-  assert.equal(life.memoryOverview(character.id,{moduleId:'companion',conversationId:'native'}).summary.content,'聊到饮品');
 });

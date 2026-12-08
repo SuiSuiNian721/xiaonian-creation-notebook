@@ -6,7 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 // 这条入口只供外部 QQ 文字使用；创作区的 app-server 能力保持独立。
 const disabledFeatures=['shell_tool','shell_snapshot','unified_exec','code_mode','code_mode_host','browser_use','browser_use_external','browser_use_full_cdp_access','in_app_browser','computer_use','apps','plugins','hooks','view_image','image_generation','memories','multi_agent','multi_agent_v2','skill_search','skill_mcp_dependency_install','standalone_web_search','workspace_dependencies','auth_elicitation','tool_suggest'];
-export async function runQQTextCodex({cli='codex',cwd,prompt,model='',reasoningEffort='',images=[],signal,timeoutMs=180000,spawnProcess=spawn,onSpawn,outputSchema}) {
+export async function runQQTextCodex({cli='codex',cwd,prompt,model='',reasoningEffort='',signal,timeoutMs=180000,spawnProcess=spawn,onSpawn,outputSchema}) {
   if(signal?.aborted)throw new Error('QQ 文本请求已取消。');
   let schemaPath;
   const args=['exec','--ephemeral','--json','--sandbox','read-only','--ignore-user-config','--ignore-rules','--skip-git-repo-check',
@@ -14,8 +14,6 @@ export async function runQQTextCodex({cli='codex',cwd,prompt,model='',reasoningE
   for(const feature of disabledFeatures)args.push('--disable',feature);
   if(model)args.push('--model',model);
   if(reasoningEffort)args.push('-c','model_reasoning_effort='+JSON.stringify(reasoningEffort));
-  if(!Array.isArray(images)||images.length>4||images.some(image=>typeof image?.path!=='string'||!['image/png','image/jpeg','image/webp'].includes(image.mime)))throw new Error('QQ 视觉输入格式无效。');
-  for(const image of images)args.push('--image',image.path);
   if(outputSchema){schemaPath=join(cwd,'reply-schema-'+randomUUID()+'.json');await writeFile(schemaPath,JSON.stringify(outputSchema),{encoding:'utf8',mode:0o600,flag:'wx'});args.push('--output-schema',schemaPath);}
   args.push('-');
   try{return await new Promise((done,reject)=>{

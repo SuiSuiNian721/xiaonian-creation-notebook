@@ -1,25 +1,15 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, writeFile, copyFile, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, writeFile, copyFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { WorkbenchError, fields, identifier, text } from './contracts.mjs';
 import { applyWorkflowValues, convertWorkflow, inspectWorkflow, isComfyDirectory, unverifiedWidgetNodes, validatePrompt, workflowFields } from './drawing-workflows.mjs';
-import { applyDrawingAdjustments, drawingControls } from './drawing-adjustments.mjs';
 import { DrawingRuntime } from './drawing-runtime.mjs';
 import { DrawingPreviews } from './drawing-preview.mjs';
 import { inspectPreviewModels } from './drawing-preview-models.mjs';
-import { comboChoices } from './drawing-schema.mjs';
-import { archiveDrawingResult, drawingOutputs, drawingOutputSource, drawingResultId } from './drawing-results.mjs';
-import { insideDirectory } from './drawing-files.mjs';
-import {drawingPreferences,saveDrawingPreferences,drawingJobOutputDirectory} from './drawing-preferences.mjs';
 
 const ACTIVE = new Set(['submitting', 'queued', 'running', 'unknown']);
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
-function canonical(value) {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
-  return JSON.stringify(value);
-}
 
 function serviceAddress(value) {
   let url;
@@ -49,42 +39,21 @@ function upstreamMessage(value) {
   return parts.filter(Boolean).join('\n').slice(0, 4000) || 'ComfyUI 拒绝了请求，请检查工作流与模型。';
 }
 
-function isWorkflowExport(document) {
-  if (!document || typeof document !== 'object' || Array.isArray(document)) return false;
-  if (Array.isArray(document.nodes)) return document.nodes.length > 0 && document.nodes.length <= 2000 &&
-    document.nodes.every(node => node && typeof node.type === 'string' && ['number', 'string'].includes(typeof node.id));
-  const prompt = document.prompt || document;
-  if (!prompt || typeof prompt !== 'object' || Array.isArray(prompt)) return false;
-  const nodes = Object.values(prompt);
-  return nodes.length > 0 && nodes.length <= 2000 && nodes.every(node => node && typeof node.class_type === 'string' &&
-    node.inputs && typeof node.inputs === 'object' && !Array.isArray(node.inputs));
-}
-
 export class ComfyDrawing {
-  constructor({ store, dataDir, fetchImpl = fetch, WebSocketImpl = WebSocket, runtimeOptions = {}, coordination, installationDirectory, downloadsDirectory = join(homedir(), 'Downloads') }) {
+  constructor({ store, dataDir, fetchImpl = fetch, WebSocketImpl = WebSocket, runtimeOptions = {}, coordination }) {
     this.store = store; this.db = store.db; this.directory = join(dataDir, 'drawing'); this.fetch = fetchImpl;
     this.coordination=coordination;
-    this.installationDirectory=installationDirectory;
-    this.downloadsDirectory=downloadsDirectory;
     this.connection = null; this.schema = {}; this.sockets = new Map(); this.requests = new Set(); this.catalog = new Map(); this.syncing = new Map(); this.closed = false;
     this.WebSocket = WebSocketImpl;
     this.runtime = new DrawingRuntime({ store, directory: this.directory, ...runtimeOptions }); this.conversions = new Set();
-    this.processControl = runtimeOptions.processControl || {
-      inspect: options => import('./comfy-process-control.mjs').then(module => module.inspectLocalComfyProcess(options)),
-      stop: options => import('./comfy-process-control.mjs').then(module => module.stopLocalComfyProcess(options)),
-    };
     this.clientId = store.getSetting('drawing.clientId') || randomUUID(); store.setSetting('drawing.clientId', this.clientId);
     this.db.exec(`CREATE TABLE IF NOT EXISTS drawing_workflows(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS drawing_jobs(id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS drawing_hidden_jobs(job_id TEXT PRIMARY KEY, hidden_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS drawing_images(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS drawing_results(id TEXT PRIMARY KEY, data TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS drawing_images(id TEXT PRIMARY KEY, data TEXT NOT NULL);`);
     this.previews = new DrawingPreviews({ lookup: (url, promptId) => this.rows('drawing_jobs').find(job => job.serviceUrl === url && job.promptId === promptId && job.previewMethod !== 'none') });
     this.timer = setInterval(() => { if (this.currentConnection()) { this.watch(this.connection.url); void this.refreshActive().catch(() => {}); } }, 1600); this.timer.unref();
   }
   config() { return this.store.module('drawing').config; }
-  preferences() { return drawingPreferences(this.store,this.installationDirectory); }
-  savePreferences(value) { return saveDrawingPreferences(this.store,value,this.installationDirectory); }
   event(kind, message, characterId = null, level = 'info') { this.store.event({ moduleId: 'drawing', characterId, kind: `drawing.${kind}`, message, level }); }
   rows(table) { return this.db.prepare(`SELECT data FROM ${table} ORDER BY rowid DESC`).all().map(row => JSON.parse(row.data)); }
   row(table, id) { const row = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(id); return row ? JSON.parse(row.data) : null; }
@@ -92,11 +61,6 @@ export class ComfyDrawing {
   saveJob(job) { if (!ACTIVE.has(job.status)) this.previews.dropJob(job.id); this.db.prepare('UPDATE drawing_jobs SET data=? WHERE id=?').run(JSON.stringify(job), job.id); }
   publicJob(job) {
     const { prompt, serviceUrl, outputPath, ...visible } = job;
-    let remaining = 16384;
-    if (job.results) visible.results = job.results.map(({ sourceKey, ...result }) => {
-      if (result.text !== undefined) { const text = result.text.slice(0, remaining); remaining -= text.length; return { ...result, text, truncated: result.truncated || text.length < result.text.length }; }
-      return result;
-    });
     const frame = this.currentConnection() && serviceUrl === this.connection.url ? this.previews.get(job) : null;
     if (frame) visible.preview = { url: `/api/modules/drawing/jobs/${job.id}/preview?v=${frame.version}`, version: frame.version, updatedAt: frame.updatedAt };
     return visible;
@@ -116,18 +80,11 @@ export class ComfyDrawing {
     const models = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ? await inspectPreviewModels(this.config().comfyPath) : { status: 'unverified', decoders: [], scope: 'remote', detail: '远程服务的预览解码器尚未核实。' };
     return { perPrompt: this.currentConnection() ? this.taskPreviewSupported() : null, models };
   }
-  jobs() { return this.db.prepare('SELECT jobs.data FROM drawing_jobs AS jobs LEFT JOIN drawing_hidden_jobs AS hidden ON hidden.job_id=jobs.id WHERE hidden.job_id IS NULL ORDER BY jobs.rowid DESC LIMIT 100').all().map(row => this.publicJob(JSON.parse(row.data))); }
-  setJobHidden(id, hidden) {
-    const job=this.job(id);
-    if(hidden&&!['completed','failed','cancelled'].includes(job.status))throw new WorkbenchError(409,'任务尚未结束，请先取消或核实状态后再移除记录。');
-    if(hidden)this.db.prepare('INSERT INTO drawing_hidden_jobs(job_id,hidden_at) VALUES(?,?) ON CONFLICT(job_id) DO NOTHING').run(job.id,new Date().toISOString());
-    else this.db.prepare('DELETE FROM drawing_hidden_jobs WHERE job_id=?').run(job.id);
-    return {id:job.id,hidden};
-  }
+  jobs() { return this.rows('drawing_jobs').slice(0,100).map(job => this.publicJob(job)); }
   workflows() { return this.rows('drawing_workflows').map(({ id, name, createdAt, nodeCount }) => ({ id, name, createdAt, nodeCount })); }
   connectionKey() { const config = this.config(); return JSON.stringify([config.serviceUrl?.replace(/\/$/, ''), config.comfyPath]); }
   currentConnection() { return Boolean(this.connection && this.connection.key === this.connectionKey()); }
-  state() { return { connection: this.connection ? { ...this.connection, connected: this.currentConnection() } : { connected: false }, preferences:this.preferences(), defaultPreviewMethod: this.runtime.settings().previewMethod, workflows: this.workflows(), jobs: this.jobs() }; }
+  state() { return { connection: this.connection ? { ...this.connection, connected: this.currentConnection() } : { connected: false }, defaultPreviewMethod: this.runtime.settings().previewMethod, workflows: this.workflows(), jobs: this.jobs() }; }
   async request(base, path, { method = 'GET', body, binary = false, form, timeout = 12000 } = {}) {
     if (this.closed) throw new WorkbenchError(503, '绘图服务已关闭。');
     const controller = new AbortController(); this.requests.add(controller);
@@ -226,56 +183,6 @@ export class ComfyDrawing {
     this.event('launch', '已请求启动现有 ComfyUI，请稍后连接。');
     return result;
   }
-  async prepareStop() {
-    if (this.closed) throw new WorkbenchError(503, '绘图服务已关闭。');
-    if (this.confirmingStop) throw new WorkbenchError(409, 'ComfyUI 正在停止，请等待退出。');
-    const revision = this.store.module('drawing').configRevision, settingsRevision = this.runtime.settingsRevision;
-    const current = () => {
-      if (this.closed || revision !== this.store.module('drawing').configRevision || settingsRevision !== this.runtime.settingsRevision) throw new WorkbenchError(409, '核对期间配置已变化，请重新点击停止。');
-    };
-    let identity, scope, child;
-    if (this.runtime.controlState().canStop) {
-      child = this.runtime.child; scope = 'managed';
-      identity = { pid: child.pid, startedAt: this.runtime.launchRecord?.startedAt, executable: this.runtime.launchRecord?.executable };
-    } else {
-      const url = new URL(serviceAddress(this.config().serviceUrl));
-      if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.pathname !== '/') throw new WorkbenchError(409, '远程 ComfyUI 请在其所在电脑停止；工作台只停止已核实的本机服务。');
-      await this.connect(); current();
-      const command = await this.runtime.baseCommand(); current();
-      const port = Number(url.port || 80);
-      identity = { ...await this.processControl.inspect({ port, executable: command.executable }), port }; current(); scope = 'external';
-    }
-    const token = randomUUID();
-    this.stopPreview = { token, scope, identity, child, revision, settingsRevision, expiresAt: Date.now() + 120000 };
-    return { target: { token, scope, pid: identity.pid, startedAt: identity.startedAt, executable: identity.executable, serviceUrl: this.config().serviceUrl } };
-  }
-  confirmStop(value) {
-    fields(value, ['token']); const token = identifier(value.token, '停止确认编号');
-    if (this.stopResult?.token === token) return Promise.resolve(this.stopResult.result);
-    if (this.confirmingStop) {
-      if (this.confirmingStop.token === token) return this.confirmingStop.promise;
-      throw new WorkbenchError(409, 'ComfyUI 正在停止，请等待退出。');
-    }
-    const target = this.stopPreview;
-    if (this.closed || !target || token !== target.token || Date.now() > target.expiresAt || target.revision !== this.store.module('drawing').configRevision || target.settingsRevision !== this.runtime.settingsRevision) throw new WorkbenchError(409, '停止目标已变化或确认已过期，请重新点击停止。');
-    const promise = this.stopConfirmedTarget(target).finally(() => { this.confirmingStop = null; });
-    this.confirmingStop = { token, promise }; return promise;
-  }
-  async stopConfirmedTarget(target) {
-    let result;
-    if (target.scope === 'managed') {
-      if (this.runtime.child !== target.child || !this.runtime.controlState().canStop) throw new WorkbenchError(409, 'ComfyUI 进程已变化，请重新核对。');
-      result = await this.runtime.stop();
-    } else {
-      result = await this.processControl.stop(Object.fromEntries(['port', 'executable', 'pid', 'startedAt', 'commandHash'].map(key => [key, target.identity[key]])));
-      if (!this.closed) this.runtime.record({ status: 'exited', ...Object.fromEntries(['pid', 'startedAt', 'executable'].map(key => [key, target.identity[key]])), scope: 'external', exitedAt: new Date().toISOString(), stoppedByWorkbench: true, error: null });
-    }
-    this.connection = null; this.schema = {};
-    for (const socket of this.sockets.values()) socket.close(); this.sockets.clear();
-    this.stopPreview = null; this.stopResult = { token: target.token, result };
-    if (!this.closed) this.event('stopped', `已停止核实的本机 ComfyUI（PID ${target.identity.pid}）。`);
-    return result;
-  }
   async discover(directory = '') {
     const requested=text(directory,'ComfyUI 目录',2048,{empty:true});const config=this.config();
     const candidates=requested?[requested]:[config.comfyPath,process.env.AI_FUTURE_COMFY_PATH,
@@ -293,29 +200,17 @@ export class ComfyDrawing {
     return {comfyPath,serviceUrl:config.serviceUrl||'http://127.0.0.1:8188',outputPath:config.outputPath||join(comfyPath,'output'),workflowPath:config.workflowPath||join(comfyPath,'user/default/workflows')};
   }
   async scan() {
-    const config = this.config();
+    this.catalog.clear(); const config = this.config();
     const directories = [config.workflowPath, config.comfyPath && join(config.comfyPath, 'user/default/workflows')].filter(Boolean);
-    const roots = new Map(directories.map(directory => [resolve(directory), false]));
-    if (this.downloadsDirectory && !roots.has(resolve(this.downloadsDirectory))) roots.set(resolve(this.downloadsDirectory), true);
-    const result = [], scanned = [], catalog = new Map();
-    for (const [directory, downloads] of roots) {
+    const result = [];
+    for (const directory of new Set(directories)) {
       const root = await localPath(directory); let names;
       try { names = await readdir(root, { withFileTypes: true }); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-      scanned.push(root);
-      for (const entry of names.filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.json'))) {
-        const file = join(root, entry.name); let stat;
-        try {
-          stat = await lstat(file);
-          if (!stat.isFile()) continue;
-          if (downloads && (stat.size > 2 * 1024 * 1024 || !isWorkflowExport(JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''))))) continue;
-        } catch (error) { if (error instanceof SyntaxError || ['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) continue; throw error; }
-        const key = createHash('sha256').update(file).digest('hex'); catalog.set(key, file);
-        result.push({ key, name: entry.name, directory: root, modifiedAt: stat.mtimeMs });
+      for (const entry of names.filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.json')).slice(0,300)) {
+        const file = join(root, entry.name); const key = createHash('sha256').update(file).digest('hex'); this.catalog.set(key, file); result.push({ key, name: entry.name });
       }
     }
-    result.sort((a, b) => b.modifiedAt - a.modifiedAt || a.name.localeCompare(b.name));
-    this.catalog = catalog;
-    return { files: result, directories: scanned };
+    return { files: result };
   }
   async workflowFile(key) {
     const file = this.catalog.get(key); if (!file) throw new WorkbenchError(409, '请重新扫描并选择工作流。');
@@ -376,19 +271,7 @@ export class ComfyDrawing {
     this.db.prepare('INSERT INTO drawing_workflows VALUES(?,?)').run(workflow.id, JSON.stringify(workflow)); this.event('workflow.imported', `已导入工作流“${name}”。`);
     return this.workflow(workflow.id);
   }
-  workflow(id) { const workflow = this.row('drawing_workflows', identifier(id)); if (!workflow) throw new WorkbenchError(404, '工作流不存在。'); const schema = this.currentConnection() ? this.schema : {}; return { ...workflow, fields: workflowFields(workflow.prompt, schema), controls: drawingControls(workflow.prompt, schema) }; }
-  async inputPreview(value) {
-    fields(value, ['image']); const base = this.connected(); const image = text(value.image, '图片名称', 2048);
-    const spec = this.schema.LoadImage?.input?.required?.image;
-    const parts = image.replaceAll('\\', '/').split('/');
-    if (!comboChoices(spec)?.includes(image) || parts.some(part => !part || part === '.' || part === '..' || /[:\0]/.test(part))) throw new WorkbenchError(400, '请选择当前服务图片列表中的输入图片。');
-    const filename = parts.pop();
-    const query = new URLSearchParams({ filename, subfolder: parts.join('/'), type: 'input', preview: 'webp;70' });
-    const bytes = await this.request(base, '/view?' + query, { binary: true });
-    if (this.connected() !== base) throw new WorkbenchError(409, '绘图服务已变化，请重新选择图片。');
-    const kind = imageKind(bytes);
-    return { src: `data:${kind.mime};base64,${bytes.toString('base64')}` };
-  }
+  workflow(id) { const workflow = this.row('drawing_workflows', identifier(id)); if (!workflow) throw new WorkbenchError(404, '工作流不存在。'); return { ...workflow, fields: workflowFields(workflow.prompt, this.currentConnection() ? this.schema : {}) }; }
   async upload(value) {
     fields(value, ['name', 'data']); const base = this.connected();
     const name = text(value.name, '文件名称', 200);
@@ -405,18 +288,14 @@ export class ComfyDrawing {
   }
   submit(value){return this.coordination?this.coordination.run('drawing',()=>this.submitInternal(value)):this.submitInternal(value);}
   async submitInternal(value) {
-    fields(value, ['requestId', 'workflowId', 'values', 'characterId', 'previewMethod', 'adjustments']);
+    fields(value, ['requestId', 'workflowId', 'values', 'characterId', 'previewMethod']);
     if (value.previewMethod !== undefined && !['auto', 'latent2rgb', 'taesd', 'none'].includes(value.previewMethod)) throw new WorkbenchError(400, '请选择有效的过程预览方式。');
     if (!uuid(value.requestId)) throw new WorkbenchError(400, '生成请求标识无效。');
-    const requestFingerprint = createHash('sha256').update(canonical({ workflowId: value.workflowId, characterId: value.characterId || null, values: value.values || {}, previewMethod: value.previewMethod ?? null, ...(value.adjustments === undefined ? {} : { adjustments: value.adjustments }) })).digest('hex');
     const priorRequest = () => {
       const existing = this.db.prepare('SELECT data FROM drawing_jobs WHERE request_id=?').get(value.requestId);
       if (!existing) return null;
       const prior=JSON.parse(existing.data);
       if(prior.workflowId!==value.workflowId||prior.characterId!==(value.characterId||null))throw new WorkbenchError(409,'此请求标识已用于其他绘图，请先核实原任务。');
-      const matches = prior.requestFingerprint ? prior.requestFingerprint === requestFingerprint :
-        canonical(applyDrawingAdjustments(applyWorkflowValues(this.workflow(value.workflowId).prompt, value.values || {}, this.schema), value.adjustments, this.schema)) === canonical(prior.prompt) && (value.previewMethod === undefined || value.previewMethod === prior.previewMethod);
-      if (!matches) throw new WorkbenchError(409, '此请求标识的绘图参数已变化，请核对原任务，或明确新建一张图片。');
       return this.publicJob(prior);
     };
     const prior = priorRequest(); if (prior) return prior;
@@ -433,15 +312,10 @@ export class ComfyDrawing {
     if (this.connected() !== url || this.connection !== connection || revision !== this.store.module('drawing').configRevision) throw new WorkbenchError(409, 'ComfyUI 配置已变化，请重新提交。');
     const repeated = priorRequest(); if (repeated) return repeated;
     if (value.characterId !== null && value.characterId !== undefined) this.store.requireCharacter(value.characterId);
-    const prompt = validatePrompt(applyDrawingAdjustments(applyWorkflowValues(workflow.prompt, value.values || {}, this.schema), value.adjustments, this.schema), this.schema);
-    const finalFields = workflowFields(prompt, this.schema);
-    const finalValues = new Map(finalFields.map(field => [field.key, field.value]));
-    const seeds = finalFields.filter(field => (field.presentation?.seed ?? (field.type === 'number' && /^(?:seed|noise_seed|random_seed)$/.test(field.input)))
-      && (field.presentation?.enabledWhen || []).every(condition => finalValues.get(condition.key) === condition.equals))
-      .map(field => ({ key: field.key, label: field.presentation?.label || '种子', value: field.value }));
+    const prompt = validatePrompt(applyWorkflowValues(workflow.prompt, value.values || {}, this.schema), this.schema);
     const character = value.characterId ? this.store.requireCharacter(value.characterId) : null;
-    const job = { id: randomUUID(), requestId: value.requestId, requestFingerprint, promptId: value.requestId, clientId: this.clientId, workflowId: workflow.id, workflowName: workflow.name,
-      serviceUrl: url, outputPath: this.preferences().outputPath, outputLayout:'task', characterId: character?.id || null, characterName: character?.name || '', prompt, seeds, previewMethod, ...(previewNotice ? { previewNotice } : {}), status: 'submitting', progress: null, images: [], results: [], createdAt: new Date().toISOString() };
+    const job = { id: randomUUID(), requestId: value.requestId, promptId: value.requestId, clientId: this.clientId, workflowId: workflow.id, workflowName: workflow.name,
+      serviceUrl: url, outputPath: this.config().outputPath, characterId: character?.id || null, characterName: character?.name || '', prompt, previewMethod, ...(previewNotice ? { previewNotice } : {}), status: 'submitting', progress: null, images: [], createdAt: new Date().toISOString() };
     this.db.prepare('INSERT INTO drawing_jobs VALUES(?,?,?)').run(job.id, job.requestId, JSON.stringify(job));
     try {
       const response = await this.request(url, '/prompt', { method: 'POST', body: { prompt, client_id: this.clientId, prompt_id: job.promptId, extra_data: { ...(this.taskPreviewSupported() ? { preview_method: previewMethod } : {}), extra_pnginfo: { workflow: { ...workflow.document, extra: { ...workflow.document.extra, workbench: { jobId: job.id, characterId: job.characterId } } } } } } });
@@ -449,7 +323,7 @@ export class ComfyDrawing {
       job.promptId = response.prompt_id; job.status = 'queued';
     } catch (error) { job.status = error.status === 400 ? 'failed' : 'unknown'; job.error = error.message; }
     const latest=this.job(job.id);
-    if(['submitting','unknown'].includes(latest.status)){this.saveJob(job);}else{job.status=latest.status;job.progress=latest.progress;job.images=latest.images;job.results=latest.results;this.saveJob(job);}
+    if(['submitting','unknown'].includes(latest.status)){this.saveJob(job);}else{job.status=latest.status;job.progress=latest.progress;job.images=latest.images;this.saveJob(job);}
     this.event('submitted', job.status === 'failed' ? 'ComfyUI 拒绝绘图任务。' : '绘图任务已提交，等待执行状态。', job.characterId, job.status === 'failed' ? 'error' : 'info');
     return this.publicJob(this.job(job.id));
   }
@@ -476,25 +350,9 @@ export class ComfyDrawing {
       if (failed) { const messages = completed.status.messages || []; const detail = messages.find(([type]) => type === 'execution_error' || type === 'execution_interrupted'); job.status = detail?.[0] === 'execution_interrupted' ? 'cancelled' : 'failed'; job.error = detail?.[1]?.exception_message || 'ComfyUI 执行失败，请检查节点和模型。'; }
       else if (completed.status?.completed === false) return this.publicJob(job);
       else {
-        try {
-          const outputs = drawingOutputs(completed.outputs);
-          if (!outputs.length) { job.status='failed';job.error='任务已执行，但没有返回图片、视频、音频或文本，请检查工作流的输出节点。';job.finishedAt=new Date().toISOString();this.saveJob(job);this.event('failed',job.error,job.characterId,'error');return this.publicJob(job); }
-          job.results ||= [];
-          let imageIndex = 0;
-          for (const output of outputs) {
-            if (output.kind === 'image') {
-              const legacy = job.images[imageIndex++];
-              if (job.images.some(image => image.sourceKey === output.key) || legacy && !legacy.sourceKey) continue;
-              job.images.push(await this.archive(job, output.source, output.key));
-            } else {
-              if (job.results.some(result => result.sourceKey === output.key)) continue;
-              job.results.push(await archiveDrawingResult({ job, output, directory: this.directory, fetchImpl: this.fetch, requests: this.requests, closed: () => this.closed, db: this.db }));
-            }
-            this.saveJob(job);
-          }
-          job.status = 'completed'; delete job.error;
-          if ([...job.images, ...job.results].some(result => result.archiveError)) job.warning = '结果已保存到工作台，但额外作品目录复制失败，请使用保存或下载导出。';
-        }
+        const outputs = Object.values(completed.outputs || {}).flatMap(output => output.images || []);
+        if(!outputs.length){job.status='failed';job.error='任务已执行，但没有返回图片，请检查 SaveImage 或 PreviewImage 输出。';job.finishedAt=new Date().toISOString();this.saveJob(job);this.event('failed',job.error,job.characterId,'error');return this.publicJob(job);}
+        try { for (let index = job.images.length; index < outputs.length; index++) { const image = await this.archive(job, outputs[index]); job.images.push(image); this.saveJob(job); } job.status = 'completed'; delete job.error;if(job.images.some(image=>image.archiveError))job.warning='图片已保存到工作台，但额外作品目录复制失败，请使用“保存图片”导出。'; }
         catch (error) { job.error = `生成已结束，归档待重试：${error.message}`; this.saveJob(job); return this.publicJob(job); }
       }
       job.finishedAt = new Date().toISOString(); this.saveJob(job); this.event(job.status, job.status === 'completed' ? '绘图已完成，作品已保存。' : job.error || '绘图任务已取消。', job.characterId, job.status === 'failed' ? 'error' : 'info');
@@ -509,33 +367,26 @@ export class ComfyDrawing {
     }
     return this.publicJob(job);
   }
-  async archive(job, source, sourceKey) {
-    source = drawingOutputSource(source);
-    const id = sourceKey ? drawingResultId(job, sourceKey) : randomUUID();
-    const prior = this.row('drawing_images', id); if (prior) return prior;
+  async archive(job, source) {
+    if (!source || typeof source.filename !== 'string' || !['output', 'temp'].includes(source.type || 'output')) throw new WorkbenchError(502, '输出图片索引无效。');
     const query = new URLSearchParams({ filename: source.filename, subfolder: source.subfolder || '', type: source.type || 'output' });
-    const bytes = await this.request(job.serviceUrl, '/view?' + query, { binary: true }); const kind = imageKind(bytes);
+    const bytes = await this.request(job.serviceUrl, '/view?' + query, { binary: true }); const kind = imageKind(bytes); const id = randomUUID();
     const directory = await localPath(join(this.directory, 'images')); await mkdir(directory, { recursive: true });
-    const filename = id + kind.ext, target = await insideDirectory(directory, filename), temporary = target + '.part';
-    try {
-      await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
-      await writeFile(temporary, bytes, { flag: 'wx' }); await rename(temporary, target);
-    } finally { await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
+    const filename = id + kind.ext; await writeFile(join(directory, filename), bytes, { flag: 'wx' });
     let archived = '';
     let archiveError = '';
     if (job.outputPath) {
       try {
-        const output = await localPath(drawingJobOutputDirectory(job)); await mkdir(output, { recursive: true });
-        archived = await insideDirectory(output, filename); await copyFile(target, archived);
+        const output = await localPath(join(job.outputPath, 'AI未来工作台', job.id)); await mkdir(output, { recursive: true });
+        archived = join(output, filename); await copyFile(join(directory, filename), archived, 1);
       } catch(error) { archived='';archiveError=`作品目录复制失败：${error.code||error.message}`; }
     }
-    const image = { id, jobId: job.id, filename, sourceName: source.filename, ...(sourceKey ? { sourceKey, source } : {}), mime: kind.mime, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), url: `/api/modules/drawing/images/${id}`, archived, ...(archiveError?{archiveError}:{}) };
+    const image = { id, jobId: job.id, filename, sourceName: source.filename, mime: kind.mime, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), url: `/api/modules/drawing/images/${id}`, archived, ...(archiveError?{archiveError}:{}) };
     this.db.prepare('INSERT INTO drawing_images VALUES(?,?)').run(id, JSON.stringify(image));
     if (job.characterId) this.db.prepare('INSERT OR IGNORE INTO assets VALUES(?,?,?,?,?,?)').run(id, 'image', source.filename, 'drawing', job.characterId, `drawing/images/${filename}`);
     return image;
   }
   async image(id) { const image = this.row('drawing_images', identifier(id)); if (!image) throw new WorkbenchError(404, '图片不存在。'); return { ...image, bytes: await readFile(await localPath(join(this.directory, 'images', image.filename))) }; }
-  async result(id) { const result = this.row('drawing_results', identifier(id)); if (!result) throw new WorkbenchError(404, '结果文件不存在。'); return { ...result, path: await insideDirectory(join(this.directory, 'results'), result.filename) }; }
   async cancel(id) {
     let job = this.job(id); if (!ACTIVE.has(job.status)) return this.publicJob(job);
     let result;
@@ -545,5 +396,5 @@ export class ComfyDrawing {
     if(result.cancelled===true&&ACTIVE.has(job.status)){job.cancelRequestedAt=new Date().toISOString();this.saveJob(job);this.event('cancel.requested','已请求取消选中的任务，等待实际状态。',job.characterId);}
     return this.syncJob(id);
   }
-  async close() { this.closed = true; clearInterval(this.timer); this.previews.close(); for (const controller of this.requests) controller.abort(); for (const controller of this.conversions) controller.abort(); for (const socket of this.sockets.values()) socket.close(); await Promise.allSettled([this.confirmingStop?.promise]); await this.runtime.close(); await Promise.allSettled(this.syncing.values()); }
+  async close() { this.closed = true; clearInterval(this.timer); this.previews.close(); for (const controller of this.requests) controller.abort(); for (const controller of this.conversions) controller.abort(); for (const socket of this.sockets.values()) socket.close(); await this.runtime.close(); await Promise.allSettled(this.syncing.values()); }
 }

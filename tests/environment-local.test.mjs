@@ -69,7 +69,6 @@ test('ComfyUI 本体与便携包发现多个候选，排除启动器并稳定去
     assert.equal(candidate.selectable, true);
     assert.deepEqual(candidate.values, {
       comfyPath: candidate.path,
-      pythonPath: '',
       outputPath: join(candidate.path, 'output'),
       workflowPath: join(candidate.path, 'user', 'default', 'workflows'),
     });
@@ -177,7 +176,7 @@ test('Python 支持已配置文件、便携环境和虚拟环境，不执行程�
   assert.equal((await lstat(direct)).mtimeMs, before.mtimeMs);
 });
 
-test('训练环境用 mikazuki 与启动和依赖标记组合识别，不读取配置', async t => {
+test('Next Trainer 用 mikazuki 与启动和依赖标记组合识别，不读取配置', async t => {
   const root = await fixture(t);
   const trainer = join(root, 'tools', 'Next-Trainer');
   await files(trainer, ['run_gui.bat', 'requirements.txt', 'config/private-token.json']);
@@ -186,8 +185,7 @@ test('训练环境用 mikazuki 与启动和依赖标记组合识别，不读取�
   const result = await discoverLocalEnvironments({ moduleId: 'training', roots: [root] });
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0].kind, 'next-trainer');
-  assert.deepEqual(result.candidates[0].values, { trainerPath: trainer, pythonPath: '' });
-  assert.equal(result.candidates[0].label, '训练环境');
+  assert.deepEqual(result.candidates[0].values, { trainerPath: trainer });
   assert.ok(!JSON.stringify(result).includes('private-token'));
 });
 
@@ -198,23 +196,8 @@ test('mikazuki 兼容训练工具不会仅凭形状标记被标成 Next Trainer 
   await mkdir(join(trainer, 'mikazuki'), { recursive: true });
   const result = await discoverLocalEnvironments({ moduleId: 'training', roots: [root] });
   assert.equal(result.candidates.length, 1);
-  assert.equal(result.candidates[0].label, '训练环境 · SD-Trainer');
-  assert.deepEqual(result.candidates[0].values, { trainerPath: trainer, pythonPath: '' });
-});
-
-test('ComfyUI 与训练候选携带对应 Python，未找到时清空旧绑定，不执行程序', async t => {
-  const root = await fixture(t), portable = join(root, 'portable');
-  const core = await comfy(join(portable, 'ComfyUI'));
-  await files(portable, ['python_embeded/python.exe']);
-  const trainer = join(root, 'training', 'Next-Trainer');
-  await files(trainer, ['run_gui.bat', 'requirements.txt', '.venv/Scripts/python.exe']);
-  await mkdir(join(trainer, 'mikazuki'), {recursive:true});
-  const drawing = await discoverLocalEnvironments({moduleId:'comfyui', roots:[core]});
-  assert.equal(drawing.candidates[0].values.pythonPath, join(portable, 'python_embeded', 'python.exe'));
-  const training = await discoverLocalEnvironments({moduleId:'training', roots:[trainer]});
-  assert.equal(training.candidates[0].values.pythonPath, join(trainer, '.venv', 'Scripts', 'python.exe'));
-  await rm(join(trainer, '.venv'), {recursive:true});
-  assert.equal((await discoverLocalEnvironments({moduleId:'training', roots:[trainer]})).candidates[0].values.pythonPath, '');
+  assert.equal(result.candidates[0].label, '训练工具 · SD-Trainer');
+  assert.deepEqual(result.candidates[0].values, { trainerPath: trainer });
 });
 
 test('拒绝相对、UNC、设备路径和非字符串路径', async () => {

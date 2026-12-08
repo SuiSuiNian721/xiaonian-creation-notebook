@@ -1,8 +1,8 @@
 {
   "name": "ai-future-demo",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "小念的创作笔记",
+  "description": "AI-未来：基于 AIRI 舞台的本地角色工作台 Demo",
   "type": "module",
   "main": "desktop/main.cjs",
   "engines": { "node": ">=24.13" },
@@ -24,7 +24,6 @@
     "ejs": "7.0.2",
     "json5": "2.2.3",
     "quickjs-emscripten": "0.32.0",
-    "smol-toml": "1.9.1",
     "yaml": "2.9.1"
   }
 }

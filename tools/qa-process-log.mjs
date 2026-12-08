@@ -86,7 +86,7 @@ app.whenReady().then(async()=>{
     await click(window,'#runtime-log-window');await wait('重开日志窗口',()=>windows.windows.has('runtime'));
     log=windows.windows.get('runtime');await wait('重开可读',async()=> (await text(log,'#log-output')).includes('实时输出'));
     checks.push('复制与真实文件导出通过；关闭日志不停止进程，重开继续读取');
-    await click(window,'#runtime-stop');await wait('停止确认',async()=> !(await window.webContents.executeJavaScript("document.querySelector('#runtime-stop-confirmation').hidden")));await click(window,'#runtime-stop-confirm');await wait('停止完成',async()=> (await text(window,'#runtime-feedback')).includes('已停止'));
+    await click(window,'#runtime-stop');await wait('停止完成',async()=> (await text(window,'#runtime-feedback')).includes('已停止'));
     await click(window,'#tab-resources');await wait('管理页',()=>js(window,"Boolean(document.querySelector('#manager-scan'))"));
     await click(window,'#manager-scan');await wait('插件索引',()=>js(window,"Boolean(document.querySelector('[data-repository=\"plugin:Fixture\"]'))"));
     await click(window,'[data-section="plugins"]');await click(window,'[data-repository="plugin:Fixture"]');
