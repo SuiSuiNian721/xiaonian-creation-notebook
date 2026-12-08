@@ -29,5 +29,5 @@ if(bootstrap)contextBridge.executeInMainWorld({func:config=>{
   }
 },args:[bootstrap]});
 if(bootstrap)contextBridge.executeInMainWorld({func:companionBranding,args:[bootstrap,'install']});
-if(bootstrap)contextBridge.executeInMainWorld({func:installCompanionPresentation,args:[{kind:bootstrap.kind,builtinModels:bootstrap.builtinModels,styles:readFileSync(join(__dirname,'../public-workbench/companion-native.css'),'utf8')}]});
+if(bootstrap)contextBridge.executeInMainWorld({func:installCompanionPresentation,args:[{kind:bootstrap.kind,styles:readFileSync(join(__dirname,'../public-workbench/companion-native.css'),'utf8')}]});
 if(bootstrap?.kind==='chat')contextBridge.executeInMainWorld({func:installCompanionChat,args:[{kind:bootstrap.kind,character:bootstrap.character,userProfile:bootstrap.userProfile,styles:readFileSync(join(__dirname,'../public-workbench/companion-chat.css'),'utf8')}]});

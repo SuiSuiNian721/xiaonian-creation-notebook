@@ -414,7 +414,6 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
       allowWrite: task.allowWrite, personaId: task.personaId, personaName: task.personaSnapshot.name, recoveryCount: task.recoveryCount || 0,
       canStop: !!task.replyToAt && !ended && (task.phase !== 'stopping' || !!task.stopError), stopError: task.stopError || '',
       partialText: task.partialText || '', previewRevision: task.previewRevision || 0, updatedAt: task.updatedAt || task.queuedAt,
-      activityRevision: task.activityRevision || 0, lastActivityAt: task.lastActivityAt || '',
       codexUsage: task.codexUsage || null, codexThreadId: task.codexThreadId || '', codexThreadReused: !!task.codexThreadReused,
       ...(ended ? { ended: true } : {}),
     };
@@ -519,7 +518,7 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
           }
           let requestLive = true;
           const attempt = ++requestAttempt;
-          let latestUsage = null, outcome = null, nativeActivityRevision = 0;
+          let latestUsage = null, outcome = null;
           const kind = summaryOnly ? 'summary' : allowWrite ? 'write' : 'main';
           try {
             outcome = await runTurn({
@@ -536,10 +535,6 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
               },
               onProgress: (progress) => {
                 if (!requestLive || task.cancelled || !enabled || turnGeneration !== generation || !tasks.has(task.id)) return;
-                if (Number.isSafeInteger(progress.activityRevision) && progress.activityRevision > nativeActivityRevision) {
-                  nativeActivityRevision = progress.activityRevision;
-                  task.activityRevision++; task.lastActivityAt = new Date().toISOString();
-                }
                 if (recovering && progress.phase === 'starting') task.phase = 'recovering';
                 else if (summaryOnly && !['reconnecting', 'recovering', 'stopping'].includes(progress.phase)) task.phase = 'summarizing';
                 else if (typeof progress.phase === 'string') task.phase = progress.phase;
@@ -742,7 +737,7 @@ export function createCodexBridge({ root, onReply, onFailure, onProgress = () =>
         id: crypto.randomUUID(), cardName, conversationId, replyToAt: turnOptions.replyToAt || '',
         backend: 'codex', phase: 'queued', queuedAt: turnOptions.replyToAt || new Date().toISOString(),
         startedAt: '', allowWrite, personaId, personaSnapshot, cancelled: false,
-        partialText: '', previewRevision: 0, updatedAt: new Date().toISOString(), activityRevision: 0, lastActivityAt: '',
+        partialText: '', previewRevision: 0, updatedAt: new Date().toISOString(),
       };
       tasks.set(task.id, task);
       publishTask(task);

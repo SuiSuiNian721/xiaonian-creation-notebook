@@ -67,8 +67,7 @@ async function run(){
     const config=await fetch(backend.url+'/api/ai/config').then(response=>response.json());assert.equal(config.baseUrl,'http://127.0.0.1:19999/v1');assert.equal(config.hasKey,true);
     for(const [width,height] of [[1420,960],[900,900],[780,640]]){
       window.setSize(width,height);await pause(200);
-      assert.equal(await js("document.querySelector('.brand small')"),null,'用户身份区不再显示应用名称小标签');
-      assert.ok(await js("['#sidebar-user-name','.local-status'].every(selector=>parseFloat(getComputedStyle(document.querySelector(selector)).fontSize)>=12)"),'用户名称和状态文字至少 12px');
+      assert.ok(await js("['.brand small','.local-status'].every(selector=>parseFloat(getComputedStyle(document.querySelector(selector)).fontSize)>=12)"),'辅助文字至少 12px');
       assert.equal(await js("document.documentElement.scrollWidth>innerWidth"),false,'桌面页面不横向溢出');
       assert.ok(await js("(()=>{const el=document.querySelector('#ai-provider'),r=el.getBoundingClientRect();return r.top>=0&&r.bottom<innerHeight;})()"),'AI 接入方式在首屏可见');
       assert.ok(await js("[...document.querySelectorAll('[data-settings-tab]')].every(tab=>tab.getBoundingClientRect().right<=innerWidth&&tab.scrollWidth<=tab.clientWidth)"),'分区按钮未截断');

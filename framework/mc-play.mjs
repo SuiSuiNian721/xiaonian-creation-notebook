@@ -7,7 +7,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkbenchError, fields, text } from './contracts.mjs';
 import { minecraftRuntimeLaunch } from './mc-runtime-launch.mjs';
-import { MinecraftSkinSession } from './mc-skin-session.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const ACTIVE = new Set(['connecting','connected','disconnecting']);
@@ -15,7 +14,7 @@ const MOD = 'mc-play';
 const SOURCE = {version:'0.15.1',commit:'89ec1e953f2e3b6f529d1f387d19bf5678ec6814',license:'MIT'};
 
 export function minecraftConnection(value) {
-  const serverHost = text(value.serverHost || '127.0.0.1','服务器地址',253).toLowerCase().replace(/\.$/,'');
+  const serverHost = text(value.serverHost || '127.0.0.1','服务器地址',253);
   if(!isIP(serverHost) && !/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(serverHost)) throw new WorkbenchError(400,'服务器地址应为主机名或 IP，不包含 http://、端口或路径。');
   const portValue = String(value.serverPort || '25565');
   if(!/^\d{1,5}$/.test(portValue) || Number(portValue)<1 || Number(portValue)>65535) throw new WorkbenchError(400,'游戏端口应为 1 到 65535 的整数。');
@@ -31,9 +30,8 @@ export function minecraftConnection(value) {
 }
 
 export class MinecraftCompanion {
-  constructor({store,dataDir,sharedAI,spawnImpl=spawn,runtimeRoot,nodePath,componentProvider,coordination,skinOptions={}}) {
+  constructor({store,dataDir,sharedAI,spawnImpl=spawn,runtimeRoot,nodePath,componentProvider}) {
     this.store=store;this.dataDir=join(dataDir,MOD);this.ai=sharedAI;this.spawn=spawnImpl;
-    this.coordination=coordination;
     this.componentProvider=runtimeRoot?null:componentProvider;this.nodePath=nodePath;
     const packaged=process.resourcesPath && join(process.resourcesPath,'airi-minecraft');
     this.root=runtimeRoot || (packaged && existsSync(join(packaged,'worker.mjs')) ? packaged : join(root,'integrations/airi-minecraft'));
@@ -42,8 +40,6 @@ export class MinecraftCompanion {
     this.session=null;this.child=null;this.closed=false;this.connectTimer=null;this.stopPromise=null;this.startPromise=null;
     this.pending=new Map();this.aiRequests=new Set();this.history=store.getSetting('mc-play.history') || [];
     this.connection={status:'disconnected',paused:false,character:null};
-    this.skin=new MinecraftSkinSession({store,dataDir,...skinOptions,connection:()=>this.connection,session:()=>this.session,
-      send:(message,callback)=>{if(!this.child?.connected)throw new Error('游戏连接已关闭。');this.child.send(message,callback);},record:(kind,message)=>this.record(kind,message)});
     this.diagnostic=null;
   }
   runtimePaths(acquiredComponent) {
@@ -67,7 +63,7 @@ export class MinecraftCompanion {
   }
   state() {
     const workerActive=!!(this.child||this.startPromise||this.stopPromise);
-    return {runtime:this.runtime(),config:this.store.module(MOD).config,connection:{...structuredClone(this.connection),workerActive,canDisconnect:workerActive&&this.connection.status!=='disconnecting'},skin:this.skin.state(),history:structuredClone(this.history),aiEnabled:this.ai.config(MOD).enabled};
+    return {runtime:this.runtime(),config:this.store.module(MOD).config,connection:{...structuredClone(this.connection),workerActive,canDisconnect:workerActive&&this.connection.status!=='disconnecting'},history:structuredClone(this.history),aiEnabled:this.ai.config(MOD).enabled};
   }
   record(kind,message,details={}) {
     const entry={id:randomUUID(),at:new Date().toISOString(),kind,message:String(message).slice(0,4000),sessionId:this.session?.id||null,characterId:this.session?.character?.id||null,...details};
@@ -88,31 +84,18 @@ export class MinecraftCompanion {
     const settings=minecraftConnection(this.store.module(MOD).config);
     const selected=this.store.getSetting('selectedCharacterId');
     const character=selected ? this.store.character(selected) : null;
-    const paused=!this.ai.config(MOD).enabled;
     const session={id:randomUUID(),token:randomBytes(32).toString('hex'),settings,character,startedAt:new Date().toISOString()};
-    session.identityLease=this.coordination?.claimMinecraft(settings,session.id);
     this.session=session;
-    this.connection={status:'connecting',paused,character:character?{id:character.id,name:character.name,revision:character.revision}:null,
+    this.connection={status:'connecting',paused:!this.ai.config(MOD).enabled,character:character?{id:character.id,name:character.name,revision:character.revision}:null,
       serverHost:settings.serverHost,serverPort:settings.serverPort,playerName:settings.playerName,ownerName:settings.ownerName,gameVersion:settings.gameVersion,startedAt:session.startedAt};
     const starting=this.startConnection(appUrl,session);this.startPromise=starting;
     try{return await starting;}finally{if(this.startPromise===starting)this.startPromise=null;}
   }
   async startConnection(appUrl,session) {
     const {settings,character}=session;
-    let lease,child,releasePromise,released=false;
-    const release=()=>{
-      if(!released){released=true;session.unsubscribePeers?.();session.identityLease?.release();}
-      return releasePromise ||= Promise.resolve().then(()=>lease?.release());
-    };
+    let lease,child,releasePromise;
+    const release=()=>releasePromise ||= Promise.resolve().then(()=>lease?.release());
     try {
-      session.peerBotNames=[];
-      session.unsubscribePeers=session.identityLease?.subscribe(names=>{
-        session.peerBotNames=names;
-        if(this.session===session && child && this.child===child && child.connected){
-          try{child.send({type:'peers',sessionId:session.id,names},error=>{if(error&&this.session===session&&this.child===child){this.failure('无法更新同服 Bot 名单：'+error.message);void this.terminateChild(child);}});}
-          catch(error){if(this.session===session&&this.child===child){this.failure('无法更新同服 Bot 名单：'+error.message);void this.terminateChild(child);}}
-        }
-      });
       if(this.componentProvider)lease=await this.componentProvider.acquire(MOD,MOD+':'+session.id);
       if(this.closed || this.session!==session)throw new WorkbenchError(409,'连接已取消。');
       session.paths=this.runtimePaths(lease);
@@ -130,7 +113,6 @@ export class MinecraftCompanion {
         if(finished)return;finished=true;
         if(this.child===child){
           this.cancelAI();
-          this.skin.disconnect();
           this.child=null;clearTimeout(this.connectTimer);
           for(const item of this.pending.values()){clearTimeout(item.timer);item.reject(new WorkbenchError(409,'游戏连接已关闭。'));}this.pending.clear();
           if(this.connection.status==='disconnecting' || code===0 && this.connection.status!=='error') this.connection={...this.connection,status:'disconnected',authentication:undefined};
@@ -145,7 +127,7 @@ export class MinecraftCompanion {
         if(!child.pid)finish(null,null);else void this.terminateChild(child);
       };
       child.on('error',onError);child.once('exit',finish);child.once('close',finish);
-      child.send({type:'init',sessionId:session.id,settings,peerBotNames:session.peerBotNames,authDirectory:join(this.dataDir,'auth'),aiBaseUrl:appUrl+'/internal/mc-play/ai/v1/',aiToken:session.token,aiEnabled:this.ai.config(MOD).enabled},error=>{if(error)onError(error);});
+      child.send({type:'init',sessionId:session.id,settings,authDirectory:join(this.dataDir,'auth'),aiBaseUrl:appUrl+'/internal/mc-play/ai/v1/',aiToken:session.token,aiEnabled:this.ai.config(MOD).enabled},error=>{if(error)onError(error);});
       this.connectTimer=setTimeout(()=>{if(this.child===child && this.connection.status==='connecting'){this.failure('连接超时，请检查世界是否已开放、地址、端口、版本与登录方式。');void this.terminateChild(child);}},settings.authMode==='microsoft'?180000:45000);
       this.record('connection','正在连接世界。');this.store.event({moduleId:MOD,characterId:character?.id||null,kind:'minecraft.connecting',message:'已请求连接 Minecraft 世界。'});
     } catch(error) {
@@ -157,7 +139,6 @@ export class MinecraftCompanion {
   }
   failure(message) {
     this.cancelAI();
-    this.skin.disconnect();
     clearTimeout(this.connectTimer);
     this.connection={...this.connection,status:'error',error:String(message).slice(0,2000),authentication:undefined};
     this.record('error',message);
@@ -165,28 +146,16 @@ export class MinecraftCompanion {
   receive(message) {
     if(!message || typeof message!=='object' || message.sessionId!==this.session?.id)return;
     if(this.connection.status==='disconnecting')return;
-    if(this.skin.receive(message))return;
-    if(message.type==='identity' || message.type==='online') {
-      if(!['connecting','connected'].includes(this.connection.status))return;
-      let error;
-      try{this.session.identityLease?.updateIdentity({playerName:message.username,uuid:message.uuid});}catch(cause){error=cause;}
-      if(message.type==='identity'){
-        const child=this.child,session=this.session;
-        try{child?.send({type:'identity-result',sessionId:session.id,requestId:message.requestId,ok:!error,...(error?{error:error.message}:{})},cause=>{if(cause&&this.child===child&&this.session===session){this.failure(cause.message);void this.terminateChild(child);}});}
-        catch(cause){error=cause;}
-      }
-      if(error){this.failure(error.message);void this.terminateChild(this.child);return;}
-      if(message.type==='identity')return;
+    if(message.type==='online') {
       clearTimeout(this.connectTimer);
-      this.connection={...this.connection,status:'connected',error:undefined,authentication:undefined,playerName:String(message.username||this.connection.playerName),gameVersion:String(message.version||''),paused:!!message.paused,skinProtocol:message.skinProtocol===1?1:0};
+      this.connection={...this.connection,status:'connected',error:undefined,authentication:undefined,playerName:String(message.username||this.connection.playerName),gameVersion:String(message.version||''),paused:!!message.paused};
       this.record('connection','机器人已进入世界。');this.store.event({moduleId:MOD,characterId:this.session.character?.id||null,kind:'minecraft.connected',message:'Minecraft 运行端报告已进入世界。'});
-      this.skin.connected();
     } else if(message.type==='telemetry' && this.connection.status==='connected') {
       const {paused,health,food,position,players,inventory,dimension,gameMode,thinking,queueLength,actionQueue}=message;
       if(paused)this.cancelAI();
       Object.assign(this.connection,{paused:!!paused,health,food,position,players,inventory,dimension,gameMode,thinking:!!thinking,queueLength,actionQueue});
     } else if(message.type==='failure')this.failure(message.message || '游戏运行端出错。');
-    else if(message.type==='offline'){this.cancelAI();this.skin.disconnect();this.connection={...this.connection,status:'disconnected',authentication:undefined};this.record('connection',message.reason||'世界连接已关闭。');}
+    else if(message.type==='offline'){this.cancelAI();this.connection={...this.connection,status:'disconnected',authentication:undefined};this.record('connection',message.reason||'世界连接已关闭。');}
     else if(message.type==='authentication'){this.connection.authentication={url:message.url,code:message.code,message:message.message};}
     else if(message.type==='chat')this.record('chat',message.text||'');
     else if(message.type==='notice')this.record('notice',message.text||'');
@@ -243,7 +212,6 @@ export class MinecraftCompanion {
   }
   async disconnect() {
     this.cancelAI();
-    this.skin.disconnect();
     if(this.stopPromise)return this.stopPromise;
     const child=this.child;clearTimeout(this.connectTimer);
     if(!child){
@@ -263,5 +231,5 @@ export class MinecraftCompanion {
     })().finally(()=>{this.stopPromise=null;});
     return this.stopPromise;
   }
-  async close() {this.closed=true;this.skin.close();await this.disconnect();}
+  async close() {this.closed=true;await this.disconnect();}
 }

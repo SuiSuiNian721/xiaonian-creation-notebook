@@ -70,25 +70,6 @@ async function once(cfg) {
   let heartbeat = null;
   let heartbeatBusy = false;
   let sendingReply = false;
-  let progressQueue = null, pendingProgress = null, latestProgress = {}, lastProgress = '';
-  function drainProgress() {
-    if (progressQueue || !pendingProgress || controller.signal.aborted) return;
-    progressQueue = (async () => {
-      while (pendingProgress && !controller.signal.aborted) {
-        const state = pendingProgress; pendingProgress = null;
-        try { await bridgeRequest('task-state', { ...identity, claimId, ...state }, controller.signal); }
-        catch (error) { if (error.statusCode === 409) controller.abort(); }
-      }
-    })().finally(() => { progressQueue = null; drainProgress(); });
-  }
-  function publishProgress(value) {
-    latestProgress = { ...latestProgress, ...value };
-    const key = JSON.stringify(latestProgress);
-    if (key === lastProgress) return;
-    lastProgress = key;
-    pendingProgress = latestProgress;
-    drainProgress();
-  }
   async function postReply(text, error = false) {
     return bridgeRequest('reply', {
       ...identity, text, personaId, personaName, error, claimId,
@@ -100,7 +81,7 @@ async function once(cfg) {
     claimId = claimed.claimId;
     const tools = claimed.tools || [];
     heartbeat = setInterval(() => {
-      if (heartbeatBusy || progressQueue || controller.signal.aborted) return;
+      if (heartbeatBusy || controller.signal.aborted) return;
       heartbeatBusy = true;
       bridgeRequest('task-state', { ...identity, claimId }, controller.signal)
         .catch((error) => { if (error.statusCode === 409) controller.abort(); })
@@ -129,15 +110,11 @@ async function once(cfg) {
     const messages = buildBridgeMessages({ persona: persona.text, personaName: persona.name, personaId, context, history, toolsEnabled: tools.length > 0 });
     await bridgeRequest('task-state', { ...identity, claimId, phase: 'waiting-model' }, controller.signal);
     const replyText = await requestBridgeCompletion({ ...cfg, messages, tools }, { signal: controller.signal,
-      onProgress: publishProgress,
       executeTool: (tool, args, { callId, signal }) => bridgeRequest('tool', { ...identity, claimId, callId, tool, args }, signal) });
-    while (progressQueue) await progressQueue;
-    controller.signal.throwIfAborted();
     sendingReply = true;
     await postReply(replyText);
     return true;
   } catch (error) {
-    while (progressQueue) await progressQueue;
     if (controller.signal.aborted || error.statusCode === 409) return false;
     if (claimId && !sendingReply) await postReply('外部端口回复失败：' + String(error.message || error).slice(0, 500) + '。请检查接入设置后重试。', true);
     throw error;

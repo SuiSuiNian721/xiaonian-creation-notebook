@@ -63,7 +63,7 @@ test('真实桥与共用 AI：生成世界书/MVU/EJS→展示完整稿→确认
       assert.ok(results.at(-1).proposalId, JSON.stringify(results));
       return prose('完整稿已准备好，请确认。');
     }
-    if (user === '我确认刚才展示的完整修改稿。请按这份稿写入并导出，不再扩写。') {
+    if (user === '按这版写入并导出') {
       if (!results.length) return completion(toolCall('read_card'));
       if (results.length === 1) return completion(toolCall('apply_card_changes', { proposalId: results[0].pendingProposal.id, confirmation: user }));
       if (results.length === 2) { assert.equal(results[1].saved, true, JSON.stringify(results[1])); return completion(toolCall('check_card'), toolCall('diagnose_card'), toolCall('export_card')); }
@@ -77,7 +77,7 @@ test('真实桥与共用 AI：生成世界书/MVU/EJS→展示完整稿→确认
   assert.match(first.text, /待确认修改稿/); assert.match(first.text, /registerMvuSchema/); assert.match(first.text, /天文台/);
   const sourceRoot = join(app.root, 'card-studio/cards/工具链/src');
   assert.equal((await readFile(join(sourceRoot, 'text/description.md'), 'utf8')).trim(), '');
-  const second = await app.send('我确认刚才展示的完整修改稿。请按这份稿写入并导出，不再扩写。');
+  const second = await app.send('按这版写入并导出');
   assert.equal(second.error, undefined, second.text); assert.match(second.text, /已导出/);
   const card = JSON.parse(await readFile(join(app.root, 'card-studio/dist/工具链/card.json'), 'utf8'));
   const png = getPngChara(await readFile(join(app.root, 'card-studio/dist/工具链/card.png')));
@@ -87,7 +87,7 @@ test('真实桥与共用 AI：生成世界书/MVU/EJS→展示完整稿→确认
   assert.ok(card.data.extensions.tavern_helper.scripts.some(script => script.content.includes('registerMvuSchema')));
   assert.ok(card.data.character_book.entries.some(entry => entry.content.includes('@@iframe')));
   assert.ok(card.data.character_book.entries.some(entry => entry.content.includes('{{user}} 在山顶天文台')));
-  assert.equal(calls.length, 6, '完整稿由宿主展示，省去一轮模型复述');
+  assert.equal(calls.length, 7);
 });
 
 test('空卡导出返回真实检查错误，工具错误可交模型解释而不伪造成品', async t => {
@@ -128,15 +128,8 @@ test('服务端工具绑定当前任务：同轮不能批准、源文件漂移�
     return { identity, tools: claim.tools, tool: (tool, args = {}, callId = tool + (++sequence)) => api('bridge/tool', { ...identity, tool, args, callId }), reply: text => api('bridge/reply', { ...identity, text }) };
   };
   const one = await begin('准备稿件');
-  const progress = await api('bridge/task-state', { ...one.identity, phase: 'generating', round: 2 });
-  assert.equal(progress.status, 200);
-  const pendingResponse = await fetch(url + '/card-studio/api/chat/' + name + '?conversationId=' + conversationId);
-  const pending = (await pendingResponse.json()).find(message => message.pending);
-  assert.equal(pending.task.phase, 'generating'); assert.equal(pending.task.round, 2);
-  assert.match(pending.text, /第 2 步.*生成/);
   const proposal = await one.tool('prepare_card_changes', { summary: '描述', files: [{ path: 'text/description.md', content: '确认的描述' }] });
   assert.equal(proposal.status, 200);
-  assert.equal(proposal.replyReady, 'proposal');
   assert.equal((await one.tool('apply_card_changes', { proposalId: proposal.proposalId, confirmation: '准备稿件' })).status, 400);
   await one.reply('待确认');
   const denied = await begin('不要写入，也不要导出，先解释一下');

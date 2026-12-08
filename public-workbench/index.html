@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>小念的创作笔记</title>
-  <link rel="icon" href="/app.ico" type="image/x-icon">
+  <title>AI-未来 · 角色创作工作台</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/voice-studio.css">
   <link rel="stylesheet" href="/drawing.css">
@@ -24,7 +24,7 @@
   <div class="ambient" aria-hidden="true"></div>
   <div id="app-shell" class="workbench" aria-busy="true">
     <aside class="sidebar glass">
-      <a class="brand" href="#/settings" aria-label="打开用户设置"><span id="sidebar-user-avatar" class="brand-mark is-empty" aria-hidden="true"></span><span class="brand-identity"><strong id="sidebar-user-name">请输入用户名</strong></span></a>
+      <a class="brand" href="#/home" aria-label="AI-未来，返回工作台"><span class="brand-mark"><img src="/mark.svg" alt="" width="40" height="40"></span><span><strong>AI-未来</strong><small>角色创作工作台</small></span></a>
       <nav class="primary-nav" aria-label="工作台导航">
         <a href="#/home" data-nav="home"><span data-icon="home"></span><span>我的工作台</span></a>
         <a href="#/catalog" data-nav="catalog"><span data-icon="grid"></span><span>添加模块</span><span class="nav-arrow" data-icon="plus"></span></a>
@@ -34,7 +34,7 @@
       <nav id="module-nav" class="module-nav" aria-label="已添加模块"></nav>
       <div class="sidebar-bottom">
         <nav class="primary-nav" aria-label="管理"><a href="#/events" data-nav="events"><span data-icon="activity"></span><span>运行记录</span></a><a href="#/settings" data-nav="settings"><span data-icon="settings"></span><span>工作台设置</span></a></nav>
-        <div class="local-status"><span id="connection-dot" class="dot"></span><span id="connection-label">连接中</span><span class="version">v1.0</span></div>
+        <div class="local-status"><span id="connection-dot" class="dot"></span><span id="connection-label">连接中</span><span class="version">v0.11.0</span></div>
       </div>
     </aside>
     <div class="main-shell">

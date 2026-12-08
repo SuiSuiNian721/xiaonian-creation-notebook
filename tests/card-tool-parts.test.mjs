@@ -37,11 +37,8 @@ test('世界书与 EJS 生成返回可写入的配对文件，MVU 非法字段�
 
 test('明确写入请求接受自然表达，否定、疑问、条件、改稿和引用不能授权', () => {
   assert.equal(typeof parts.isExplicitCardWriteRequest, 'function');
-  for (const text of ['确认写入', '按这版写入并导出', '就这样吧，写入世界书', '这版可以，帮我保存进去', '按新稿写入',
-    '我确认刚才展示的完整修改稿。请按这份稿写入这些文件，不再扩写。', '我同意按这份完整修改稿写入']) assert.equal(parts.isExplicitCardWriteRequest(text), true, text);
-  for (const text of ['不要写入，先解释', '可以', '可以写入吗？', '可以写入吗', '请把姓名改成小明再写入', '如果没问题就保存', '先改一下再写入', '“确认写入”是什么意思', '她说确认写入', '暂时不要保存', '等我检查后再写入',
-    '我确认完整修改稿，但不要写入', '请先修改稿再写入', '我确认按完整修改稿写入，如果没问题的话', '请按完整修改稿先调整再写入，不再扩写。',
-    '请完整修改稿件再写入', '我确认要完整修改稿件再写入，不再扩写。']) assert.equal(parts.isExplicitCardWriteRequest(text), false, text);
+  for (const text of ['确认写入', '按这版写入并导出', '就这样吧，写入世界书', '这版可以，帮我保存进去', '按新稿写入']) assert.equal(parts.isExplicitCardWriteRequest(text), true, text);
+  for (const text of ['不要写入，先解释', '可以', '可以写入吗？', '可以写入吗', '请把姓名改成小明再写入', '如果没问题就保存', '先改一下再写入', '“确认写入”是什么意思', '她说确认写入', '暂时不要保存', '等我检查后再写入']) assert.equal(parts.isExplicitCardWriteRequest(text), false, text);
 });
 
 test('已有 MVU 结构不会与新规则静默混用，显式更新保留脚本 ID', () => {

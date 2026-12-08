@@ -37,7 +37,7 @@ test('MCP 默认关闭，要求令牌与同源，支持初始化、工具列表�
   const rpc=async(message,headers={})=>fetch(f.url()+'/mcp',{method:'POST',headers:{'content-type':'application/json',...config.http.headers,...headers},body:JSON.stringify(message)});
   assert.equal((await rpc({jsonrpc:'2.0',id:1,method:'initialize',params:{}})).status,403);
   await f.api('/api/ai/config',{mcpEnabled:true},'PUT');
-  const init=await rpc({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18'}});assert.equal((await init.json()).result.serverInfo.name,'ai-future-workbench');
+  const init=await rpc({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18'}});assert.equal((await init.json()).result.serverInfo.name,'ai-future-comfyui');
   const listed=await (await rpc({jsonrpc:'2.0',id:2,method:'tools/list'})).json();assert.ok(listed.result.tools.some(tool=>tool.name==='comfy_generate'));
   assert.equal((await rpc({jsonrpc:'2.0',id:3,method:'ping'},{Origin:'https://evil.test'})).status,403);
   assert.equal((await rpc({jsonrpc:'2.0',method:'notifications/initialized'})).status,202);
@@ -58,9 +58,7 @@ test('导出的 stdio 客户端真实转发 MCP，并在工作台重启后读取
   let output='',error='';child.stdout.setEncoding('utf8');child.stdout.on('data',chunk=>{output+=chunk;});child.stderr.on('data',chunk=>{error+=chunk;});
   const exited=new Promise((resolveExit,reject)=>{child.on('error',reject);child.on('close',resolveExit);});
   child.stdin.end([{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18'}},{jsonrpc:'2.0',method:'notifications/initialized'},{jsonrpc:'2.0',id:2,method:'tools/list'}].map(value=>JSON.stringify(value)).join('\n')+'\n');
-  assert.equal(await exited,0,error);const replies=output.trim().split('\n').map(line=>JSON.parse(line));assert.equal(replies.length,2);
-  // stdio 转接并发派发，JSON-RPC 使用 id 对应回复，不保证响应顺序。
-  assert.equal(replies.find(reply=>reply.id===1).result.serverInfo.name,'ai-future-workbench');assert.ok(replies.find(reply=>reply.id===2).result.tools.length>=9);
+  assert.equal(await exited,0,error);const replies=output.trim().split('\n').map(line=>JSON.parse(line));assert.equal(replies.length,2);assert.equal(replies[0].result.serverInfo.name,'ai-future-comfyui');assert.ok(replies[1].result.tools.length>=9);
 });
 
 test('模块默认继承全局，专属模型独立路由，切回全局保留专属配置并在重启后恢复',async t=>{

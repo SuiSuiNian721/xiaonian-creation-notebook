@@ -50,11 +50,8 @@ export function mountDrawingImages(root,{ctx,workflow,fields,reference,adjustmen
     preview(button,image,role(rows().indexOf(row),row.dataset.imageSlot));refresh();
   }
   function syncSlots(){
-    const nextSlot=emptySlots()[0]?.slot;
     for(const slot of slots){
       const container=find(`[data-reference-slot="${CSS.escape(slot.slot)}"]`),row=container.querySelector('[data-extra-reference]'),empty=container.querySelector('[data-reference-empty-slot]');
-      container.hidden=!row&&slot.slot!==nextSlot;
-      if(container.hidden){empty?.remove();continue;}
       if(row){empty?.remove();continue;}if(empty)continue;
       const node=document.createElement('div');node.dataset.referenceEmptySlot=slot.slot;
       node.innerHTML=`<div class="field-label drawing-image-role"><span>${e(slot.label)}</span></div><button type="button" class="drawing-image-drop drawing-image-add" data-image-drop="reference" data-image-slot="${e(slot.slot)}">${icon('upload')}<span>选择或拖入${e(slot.label)}</span></button><div class="drawing-field-actions drawing-image-sources"><select data-reference-existing data-searchable aria-label="选择${e(slot.label)}的服务图片">${imageOptions(reference.images||[])}</select><button type="button" class="text-link" data-reference-library>角色资料</button>${help('支持 PNG、JPEG、WebP，每张不超过 18 MiB。','图片格式与大小')}</div>`;

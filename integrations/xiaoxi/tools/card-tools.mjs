@@ -34,10 +34,7 @@ export const CARD_TOOLS = [
 // 模型负责理解上下文；服务端仍拒绝明显的否定、疑问、条件与引用，不能把任意原话当许可。
 export function isExplicitCardWriteRequest(text) {
   if (typeof text !== 'string' || text.length > 500) return false;
-  // “完整修改稿”指已展示的稿件；句末“不再扩写”约束保存范围，并未否定写入。
-  const value = text.trim().replace(/^我(?=确认|同意)/, '')
-    .replace(/((?:刚才|上面|上一轮)展示的|这份|这版)完整修改稿(?=[，,。；;\s]|写入|保存|落盘|应用|$)/g, '$1完整稿')
-    .replace(/[，,。；;]\s*不再扩写[。.]?$/, '');
+  const value = text.trim();
   if (/(?:吗|么|呢)(?:[。！!\s]|$)|(?:改成|改为|修改|调整|替换|补充|增加|删掉|删除|润色|重写|优化)/.test(value)) return false;
   if (/[?？“”「」『』`"\n]/.test(value) || /(?:不|别|暂缓|暂时|稍后|待会|以后|如果|假如|除非|等我|后再|是否|能否|可否|为什么|怎么|什么意思|先.{0,12}(?:改|调整|解释|检查)|(?:还|需要|要)(?:修改|调整)|(?:他说|她说|有人说))/.test(value)) return false;
   return /(?:写入|保存|落盘|应用)/.test(value)

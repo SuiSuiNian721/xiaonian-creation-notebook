@@ -25,9 +25,11 @@ import {VoiceResources} from './voice-resources.mjs';
 import {Companion} from './companion.mjs';
 import {airiStream} from './companion-ai.mjs';
 import { MinecraftCompanion } from './mc-play.mjs';
-import {createWorkbenchRpc} from './workbench-mcp.mjs';
+import { drawingRpc, DRAWING_TOOLS } from './drawing-mcp.mjs';
+import {trainingRpc,TRAINING_TOOLS} from './training-mcp.mjs';
 import {trainingHttp} from './training-http.mjs';
 import { MinecraftSkin } from './mc-skin.mjs';
+import { SkinError } from '../modules/mc-skin/contracts.mjs';
 import { skinSkillRoot } from './mc-skin-runtime.mjs';
 import { QQController } from './qq.mjs';
 import { QQRuntime, QQ_PACKAGE } from './qq-runtime.mjs';
@@ -52,7 +54,7 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-function body(req, limit = MAX_BODY_BYTES, requireObject = true) {
+function body(req, limit = MAX_BODY_BYTES) {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     req.resume();
     throw new WorkbenchError(415, '请使用 application/json 请求。');
@@ -81,8 +83,7 @@ function body(req, limit = MAX_BODY_BYTES, requireObject = true) {
       finished = true;
       try {
         const decoded = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
-        const parsed=JSON.parse(decoded);
-        resolveBody(requireObject?object(parsed):parsed);
+        resolveBody(object(JSON.parse(decoded)));
       } catch (error) { reject(error instanceof WorkbenchError ? error : new WorkbenchError(400, '请求正文不是有效的 UTF-8 JSON。')); }
     });
     req.on('error', () => { if (!finished) { finished = true; reject(new WorkbenchError(400, '读取请求失败。')); } });
@@ -219,8 +220,8 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
   };
   const drawingManager = new DrawingManager({ drawing, store, dataDir:resolve(dataDir), fetchImpl:drawingOptions.fetchImpl, ...drawingManagerOptions, coordination:instanceCoordination });
   const drawingCompletion=new DrawingCompletion({drawing,manager:drawingManager,store,dataDir:resolve(dataDir),fetchImpl:drawingOptions.fetchImpl});
-  const drawingStartup = new DrawingStartup({drawing,openBrowser:openComfyUI,...startupOptions});
-  const minecraft = new MinecraftCompanion({ store, dataDir:resolve(dataDir), sharedAI, componentProvider:components, ...minecraftOptions, coordination:instanceCoordination });
+  const drawingStartup = openComfyUI ? new DrawingStartup({drawing,openBrowser:openComfyUI,...startupOptions}) : null;
+  const minecraft = new MinecraftCompanion({ store, dataDir:resolve(dataDir), sharedAI, componentProvider:components, ...minecraftOptions });
   const mcSkin = new MinecraftSkin({store,dataDir:resolve(dataDir),sharedAI,...skinOptions});
   let training,trainingPending;
   const ensureTraining=()=>trainingPending||=(async()=>{
@@ -253,38 +254,12 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
       }catch(error){try{await service?.close();}finally{context.release();}throw error;}
     },
     createRuntime:({dataDir:instanceDirectory,options,publicBaseUrl,coordination})=>createWorkbench({dataDir:instanceDirectory,staticDir,host,resourceCatalog,installationAdapters,chooseDirectory,choosePath,openArtifactDirectory,
-      aiOptions,lifeOptions,voiceOptions,environmentOptions,drawingOptions:{installationDirectory:drawingOptions.installationDirectory,downloadsDirectory:drawingOptions.downloadsDirectory},openComfyUI,openMinecraftAuth,openProcessLog,componentOptions:{controller:components},trainingOptions:{getRuntime:async()=>(await ensureTraining()).runtime},
+      aiOptions,lifeOptions,voiceOptions,environmentOptions,openComfyUI,openMinecraftAuth,openProcessLog,componentOptions:{controller:components},trainingOptions:{getRuntime:async()=>(await ensureTraining()).runtime},
       ...options,voiceStudioOptions:{controller:voiceStudio,shared:true},visionOptions:{controller:visionExtension,shared:true},dataDir:instanceDirectory,port:0,host,instances:false,publicBaseUrl,instanceCoordination:coordination,sharedResourceStore:store,sharedResourceDirectory:resolve(dataDir),sharedResourceLocks:instanceManager.resourceLocks,sharedCharacterResources:characterResources,onUserProfileChanged:profileChanged})}):null;
   if(instanceManager){instanceManager.libraryLife=life;installations.sharedLocks=instanceManager.resourceLocks;}
   const stopLegacyScheduler=()=>{clearInterval(life.timer);life.timer=null;life.scheduler?.abort();};
   const legacyMigrated=()=>!!instanceManager?.db.prepare("SELECT value FROM metadata WHERE key='legacy-v1'").get();
   let legacyMutations=0;
-  function prepareInstances(allowedLegacyMutations=0){
-    if(!instanceManager)throw new WorkbenchError(409,'请通过工作台根入口准备模块实例。');
-    if(!legacyMigrated()){
-      if(legacyMutations>allowedLegacyMutations)throw new WorkbenchError(409,'旧页面仍有保存请求，请等待保存完成后重试迁移。');
-      if(qq?.state().pending||qq?.state().transport.status==='verified'||qqRuntime?.child||qqRuntime?.starting||companion.status==='running'||companion.pending||cardStudio.upstreamUrl||minecraft.child||drawing.runtime.child||drawing.runtime.launchPromise||drawingManager.active||drawingManager.applying.size||drawing.jobs().some(job=>['submitting','queued','running','unknown'].includes(job.status))||mcSkin.active.size||life.pending.size||sharedAI.pending.size||installations.active.size)throw new WorkbenchError(409,'旧模块仍在运行，请先完成任务并停止连接后迁移。');
-    }
-    const result=instanceManager.migrate();
-    const library=instanceManager.collectCharacterLibrary();
-    stopLegacyScheduler();
-    return {...result,library};
-  }
-  async function setModuleEnabled(id,enabled){
-    knownModule(id);
-    if(!enabled){
-      if(id==='companion')companion.hide();
-      if(id==='companion-lite')liteCompanion.cancel();
-      if(id==='mc-play')await minecraft.disconnect();
-      if(id==='qq'){ensureQQ();await qq.disconnect({stopRuntime:true});instanceCoordination?.releaseQQ();}
-    }
-    const changed=store.module(id).enabled!==enabled;
-    store.setEnabled(id,enabled);
-    if(changed&&['character-lite','character-full','companion-lite','companion'].includes(id))characterPackages.invalidate();
-    if(enabled)await characterPackages.prepare(id);
-  }
-  const mcpContext={store,life,voice,voiceStudio,voiceResources,voiceOwner,get visionExtension(){return visionExtension;},companion,liteCompanion,sharedAI,characterResources,ensureQQ,getQQRuntime:()=>qqRuntime,ensureTraining,installations,drawing,drawingManager,drawingCompletion,drawingStartup,instanceManager,instanceCoordination,components,get resourceStorage(){return resourceStorage;},mcSkin,minecraft,cardStudio,baseUrl:()=>appUrl,isClosing:()=>!!closed,enableModule:id=>setModuleEnabled(id,true),prepareInstances:()=>prepareInstances(1)};
-  const workbenchRpc=createWorkbenchRpc({store,instanceManager,context:mcpContext});
 
   async function showProcessLog(result, source = {}) {
     if (openProcessLog) {
@@ -324,7 +299,9 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
       if(instanceManager){
         if(pathname==='/api/instances/migrate-legacy'){
           if(req.method!=='POST')throw new WorkbenchError(405,'旧资料迁移需要 POST 请求。');fields(await body(req),[]);
-          return json(res,200,prepareInstances());
+          if(legacyMutations)throw new WorkbenchError(409,'旧页面仍有保存请求，请等待保存完成后重试迁移。');
+          if(qq?.state().pending||qq?.state().transport.status==='verified'||qqRuntime?.child||qqRuntime?.starting||companion.status==='running'||companion.pending||cardStudio.upstreamUrl||minecraft.child||drawing.runtime.child||drawing.runtime.launchPromise||drawingManager.active||drawingManager.applying.size||drawing.jobs().some(job=>['submitting','queued','running','unknown'].includes(job.status))||mcSkin.active.size||life.pending.size||sharedAI.pending.size||installations.active.size)throw new WorkbenchError(409,'旧模块仍在运行，请先完成任务并停止连接后迁移。');
+          const result=instanceManager.migrate();const library=instanceManager.collectCharacterLibrary();stopLegacyScheduler();return json(res,200,{...result,library});
         }
         const scoped=pathname.match(/^\/instances\/([a-f0-9-]+)(\/.*)$/);
         if(scoped)return await instanceManager.proxy(scoped[1],req.url.slice(('/instances/'+scoped[1]).length),req,res);
@@ -354,7 +331,7 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
         }
         const catalogOperation=/^\/api\/modules\/[^/]+\/(?:enable|disable|package|resources(?:\/[^/]+)?)$/.test(pathname);
         if(legacyMigrated()&&pathname.startsWith('/card-studio'))throw new WorkbenchError(409,'旧写卡器已迁移，请从对应实例重新打开。');
-        if(legacyMigrated()&&req.method!=='GET'&&(!catalogOperation&&pathname.startsWith('/api/modules/')||pathname.startsWith('/api/training/')||pathname==='/api/characters/select'||pathname==='/api/ai/chat'||pathname.startsWith('/internal/')))throw new WorkbenchError(409,'旧模块已迁移，请在对应实例中操作。');
+        if(legacyMigrated()&&req.method!=='GET'&&(!catalogOperation&&pathname.startsWith('/api/modules/')||pathname.startsWith('/api/training/')||pathname==='/api/characters/select'||pathname==='/api/ai/chat'||pathname==='/mcp'||pathname.startsWith('/internal/')))throw new WorkbenchError(409,'旧模块已迁移，请在对应实例中操作。');
       }
       if(pathname==='/api/component-packages'&&req.method==='GET')return json(res,200,{...await components.state(),canChooseFile:typeof choosePath==='function'});
       if(pathname==='/api/component-packages/storage'&&req.method==='GET')return json(res,200,await components.storage());
@@ -518,10 +495,12 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
         if(!sharedAI.config().mcpEnabled||req.headers.authorization!=='Bearer '+sharedAI.mcpToken)throw new WorkbenchError(403,'MCP 尚未启用或令牌无效。');
         if(req.method!=='POST')throw new WorkbenchError(405,'此 MCP 不提供 SSE 订阅，请使用 POST。');
         if(req.headers['mcp-protocol-version']&&!['2025-06-18','2025-03-26'].includes(req.headers['mcp-protocol-version']))throw new WorkbenchError(400,'不支持此 MCP 协议版本。');
-        let message;
-        try{message=await body(req,MAX_BODY_BYTES,false);}
-        catch(error){if(error instanceof WorkbenchError&&error.status===400)return json(res,200,{jsonrpc:'2.0',id:null,error:{code:-32700,message:'请求正文不是有效的 UTF-8 JSON。'}});throw error;}
-        const result=await workbenchRpc(message);
+        const message=await body(req);
+        const trainingEnabled=()=>!instanceManager&&store.module('training').enabled&&(!instanceIdentity||instanceIdentity.moduleId==='training');
+        const result=message.jsonrpc==='2.0'&&message.method==='tools/call'&&String(message.params?.name||'').startsWith('training_')
+          ?await trainingRpc(message,ensureTraining,trainingEnabled)
+          :await drawingRpc(message,drawing,()=>store.module('drawing').enabled,drawingCompletion);
+        if(message.method==='tools/list'&&result?.result?.tools)result.result.tools=[...result.result.tools,...TRAINING_TOOLS];
         if(result===null){res.writeHead(202);return res.end();}return json(res,200,result);
       }
       if(pathname.startsWith('/api/training/')){
@@ -547,34 +526,10 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
         if(req.headers.authorization!=='Bearer '+sharedAI.token)throw new WorkbenchError(403,'共用 AI 连接令牌无效。');
         if(req.method!=='POST')throw new WorkbenchError(405,'需要 POST 请求。');
         const value=await body(req);
-        if(value.workbenchTimeoutMs!==undefined&&(!value.tools?.length||!Number.isInteger(value.workbenchTimeoutMs)||value.workbenchTimeoutMs<1||value.workbenchTimeoutMs>8*60*1000))throw new WorkbenchError(400,'制卡剩余时限需要是 1–480000 毫秒。');
-          if(value.workbenchIdleTimeoutMs!==undefined&&(!value.stream||value.workbenchTimeoutMs!==undefined||!Number.isInteger(value.workbenchIdleTimeoutMs)||value.workbenchIdleTimeoutMs<1||value.workbenchIdleTimeoutMs>30*60*1000))throw new WorkbenchError(400,'制卡无活动时限需要是 1–1800000 毫秒，且仅用于流式请求。');
+        if(value.stream&&value.tools?.length)throw new WorkbenchError(400,'制卡工具请求需使用非流式响应。');
         const controller=new AbortController();const cancel=()=>{if(!res.writableEnded)controller.abort();};res.once('close',cancel);
-        if(value.stream){
-          res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store'});
-          const send=value=>{if(!res.destroyed&&!res.writableEnded)res.write('data: '+JSON.stringify(value)+'\n\n');};
-            let previous='',lastState='';
-            const progress=value=>{
-              const workbench={phase:value.phase,activityRevision:value.activityRevision||0};
-              if(typeof value.partialText==='string'&&value.partialText!==previous){
-                workbench.previewReset=!value.partialText.startsWith(previous);
-                workbench.previewDelta=workbench.previewReset?value.partialText:value.partialText.slice(previous.length);
-                previous=value.partialText;
-              }
-              const state=JSON.stringify(workbench);
-              if(state!==lastState){lastState=state;send({choices:[],workbench});}
-            };
-          const heartbeat=setInterval(()=>{if(!res.destroyed&&!res.writableEnded)res.write(': waiting\n\n');},10000);
-          try{
-            progress({phase:'starting'});
-              const result=await sharedAI.complete(value.messages,{moduleId:'cards',tools:value.tools||[],signal:controller.signal,onProgress:progress,...(value.workbenchTimeoutMs?{timeoutMs:value.workbenchTimeoutMs}:{idleTimeoutMs:value.workbenchIdleTimeoutMs??5*60*1000})});
-            send({choices:[{index:0,delta:{role:'assistant',content:result.text||null,...(result.toolCalls?.length?{tool_calls:result.toolCalls.map((call,index)=>({index,...call}))}:{})},finish_reason:result.toolCalls?.length?'tool_calls':'stop'}],usage:result.usage});
-            if(!res.destroyed&&!res.writableEnded)res.end('data: [DONE]\n\n');
-          }catch(error){send({error:{message:String(error.message||'AI 请求失败。').slice(0,500)}});if(!res.destroyed&&!res.writableEnded)res.end('data: [DONE]\n\n');}
-          finally{clearInterval(heartbeat);res.removeListener('close',cancel);}
-          return;
-        }
-        let result;try{result=await sharedAI.complete(value.messages,{moduleId:'cards',tools:value.tools||[],signal:controller.signal,...(value.workbenchTimeoutMs?{timeoutMs:value.workbenchTimeoutMs}:{})});}finally{res.removeListener('close',cancel);}
+        let result;try{result=await sharedAI.complete(value.messages,{moduleId:'cards',tools:value.tools||[],signal:controller.signal});}finally{res.removeListener('close',cancel);}
+        if(value.stream){res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});res.end(`data: ${JSON.stringify({choices:[{index:0,delta:{role:'assistant',content:result.text},finish_reason:null}]})}\n\ndata: ${JSON.stringify({choices:[{index:0,delta:{},finish_reason:'stop'}],usage:result.usage})}\n\ndata: [DONE]\n\n`);return;}
         return json(res,200,{choices:[{index:0,message:{role:'assistant',content:result.text||null,...(result.toolCalls?.length?{tool_calls:result.toolCalls}:{})},finish_reason:result.toolCalls?.length?'tool_calls':'stop'}],usage:result.usage});
       }
       if(pathname==='/api/ai/codex/status'){
@@ -701,7 +656,7 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
       }
       if (pathname.startsWith('/api/modules/drawing/') && !/^\/api\/modules\/drawing\/(resources(?:\/|$)|enable$|disable$|open$|config$|check-paths$)/.test(pathname)) {
         const action = pathname.slice('/api/modules/drawing/'.length);
-        const environmentAction = ['state','connect','discover','launch','open-ui','mcp/tools'].includes(action) || /^(?:runtime|manager)(?:\/|$)/.test(action);
+        const environmentAction = ['state','connect','discover','launch','open-ui'].includes(action) || /^(?:runtime|manager)(?:\/|$)/.test(action);
         if (!store.module('drawing').enabled && !(environmentAction && store.module('comfyui').enabled)) throw new WorkbenchError(409, '请先添加角色绘图模块；运行与维护也可通过 ComfyUI 启动器使用。');
         if(await handleDrawingCompletionHttp({req,res,pathname,readBody:body,json,completion:drawingCompletion}))return;
         const image = action.match(/^images\/([A-Za-z0-9-]+)$/);
@@ -719,11 +674,8 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
           res.writeHead(200, { 'content-type':result.mime, 'content-length':result.bytes.length, 'cache-control':'private, max-age=31536000, immutable', ...(url.searchParams.get('download') === '1' ? {'content-disposition':`attachment; filename="${result.filename}"`} : {}) });
           return res.end(result.bytes);
         }
-        if (req.method === 'GET' && action === 'state') return json(res, 200, {...drawing.state(),startup:drawingStartup.state()});
-        if (req.method === 'GET' && action === 'mcp/tools') {
-          const listed=await workbenchRpc({jsonrpc:'2.0',id:1,method:'tools/list'});
-          return json(res,200,{tools:listed.result.tools.filter(tool=>tool.name.startsWith('comfy_'))});
-        }
+        if (req.method === 'GET' && action === 'state') return json(res, 200, drawing.state());
+        if (req.method === 'GET' && action === 'mcp/tools') return json(res, 200, {tools:DRAWING_TOOLS});
         if (req.method === 'GET' && action === 'manager/state') return json(res, 200, drawingManager.state());
         const managerLog = action.match(/^manager\/tasks\/([A-Za-z0-9-]+)\/logs$/);
         if (req.method === 'GET' && managerLog) return json(res, 200, drawingManager.logs(managerLog[1]));
@@ -737,22 +689,7 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
         if (req.method !== 'POST') throw new WorkbenchError(405, '此绘图接口需要 POST 请求。');
         const value = await body(req, action === 'uploads' ? 25 * 1024 * 1024 : MAX_BODY_BYTES);
         let result;
-        if (action === 'preferences') result = await drawing.savePreferences(value);
-        else if (action === 'open-service') {
-          fields(value,['openBrowser']);
-          const preference=Object.hasOwn(value,'openBrowser')?await drawing.savePreferences(value):drawing.preferences();
-          try { result=await drawing.connect(); }
-          catch(error){if(error.status!==503||error.upstreamReachable||error.timedOut)throw error;drawingManager.assertIdle();result=await drawing.launch();}
-          const url=drawing.config().serviceUrl;
-          if(result.starting)drawingStartup.start({owned:true,openBrowser:preference.openBrowser});
-          else {
-            // Cancel a pending auto-open before honoring an explicit open request.
-            drawingStartup.cancel();
-            if(preference.openBrowser&&openComfyUI)await openComfyUI(url);
-          }
-          result={...result,url,openBrowser:preference.openBrowser,browserManaged:typeof openComfyUI==='function',opened:!result.starting&&preference.openBrowser&&typeof openComfyUI==='function'};
-        }
-        else if (action === 'manager/inventory') { fields(value,[]); result = await drawingManager.inventory(); }
+        if (action === 'manager/inventory') { fields(value,[]); result = await drawingManager.inventory(); }
         else if (action === 'manager/plan') result = await drawingManager.plan(value);
         else if (action === 'manager/apply') { result = await drawingManager.apply(value); await showProcessLog(result, {taskId:result.id}); }
         else if (action === 'manager/snapshots') result = await drawingManager.snapshot(value);
@@ -770,21 +707,14 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
         else if (action === 'uploads') result = await drawing.upload(value);
         else if (action === 'input-preview') result = await drawing.inputPreview(value);
         else if (action === 'jobs') result = await drawing.submit(value);
-        else if (/^jobs\/[A-Za-z0-9-]+\/(hide|restore)$/.test(action)) { fields(value,[]); const [,id,operation]=action.split('/'); result=drawing.setJobHidden(id,operation==='hide'); }
         else if (/^jobs\/[A-Za-z0-9-]+\/(refresh|cancel)$/.test(action)) { fields(value,[]); const [,id,operation]=action.split('/'); result=await drawing[operation==='refresh'?'syncJob':'cancel'](id); }
         else if(action==='assistant'){
-          fields(value,['instruction','workflowId','baseModel','loras','history']);drawing.connected();
+          fields(value,['instruction','workflowId','history']);drawing.connected();
           const instruction=typeof value.instruction==='string'&&value.instruction.length<=12000?value.instruction.trim():'';if(!instruction)throw new WorkbenchError(400,'请填写工作流需求。');
-          for(const [key,limit] of [['baseModel',2000],['loras',4000]])if(value[key]!==undefined&&(typeof value[key]!=='string'||value[key].length>limit))throw new WorkbenchError(400,'底模或 LoRA 输入过长或格式无效。');
           const workflow=value.workflowId?drawing.workflow(value.workflowId):null;
-          const core=['CheckpointLoaderSimple','UNETLoader','CLIPLoader','DualCLIPLoader','VAELoader','LoraLoader','LoraLoaderModelOnly','CLIPTextEncode','KSampler','EmptyLatentImage','EmptySD3LatentImage','EmptyImage','VAEEncode','VAEDecode','LoadImage','ImageScale','SaveImage','PreviewImage'];
-          const requested=(instruction+' '+(value.baseModel||'')).toLowerCase(),families=['qwen','wan','flux','sd3','sdxl'].filter(name=>requested.includes(name));
-          const relevant=Object.keys(drawing.schema).filter(name=>families.some(family=>name.toLowerCase().includes(family)));
-          const existing=workflow?Object.values(workflow.prompt).map(node=>node.class_type):[];
-          const suggestions=[...new Set([...core,...relevant,...Object.keys(drawing.schema).filter(name=>/KSampler|TextEncode|LoadImage|Loader|Empty.*Latent|SaveImage|PreviewImage/.test(name))])].filter(name=>drawing.schema[name]).slice(0,80);
-          const types=[...new Set([...existing,...suggestions])];
+          const types=workflow?[...new Set(Object.values(workflow.prompt).map(node=>node.class_type))]:Object.keys(drawing.schema).filter(name=>/KSampler|TextEncode|LoadImage|Loader|Empty.*Latent|SaveImage|PreviewImage/.test(name)).slice(0,40);
           const definitions=Object.fromEntries(types.map(name=>[name,drawing.schema[name]]));
-          result=await sharedAI.complete([{role:'system',content:'你是 ComfyUI 工作流助手。依据提供的实际节点定义生成或修改工作流。返回一个 JSON 对象：{"explanation":"简体中文说明","workflow":{API格式节点图}}。currentWorkflow 为空时从零创建，无需用户提供基础工作流。按用户给出的底模、可选 LoRA 和功能要求组装；缺少必要模型信息或服务未列出相应模型时请明确询问，并返回 workflow:null。只使用已有节点和实际模型选项，不猜测模型文件；原工作流的身份、画面要求与连接应按用户指令保留。新建工作流应在尺寸控制节点提供可编辑的数值 width、height，默认 1024×1024 或模型支持的合适尺寸；工作台会为这两个参数提供常用尺寸预设和自定义宽高，不要虚构预设节点。图生图保留跟随主图比例的能力。生成工作流不代表执行。'},...(Array.isArray(value.history)?value.history.slice(-12).filter(m=>['user','assistant'].includes(m?.role)&&typeof m.content==='string').map(m=>({role:m.role,content:m.content.slice(0,16000)})):[]),{role:'user',content:JSON.stringify({instruction,baseModel:value.baseModel?.trim()||null,loras:value.loras?.trim()||null,currentWorkflow:workflow?.prompt||null,nodes:definitions})}],{moduleId:'drawing'});
+          result=await sharedAI.complete([{role:'system',content:'你是 ComfyUI 工作流助手。依据提供的实际节点定义生成或修改工作流。返回一个 JSON 对象：{"explanation":"简体中文说明","workflow":{API格式节点图}}。只使用已有节点，不猜测模型文件；原工作流的身份、画面要求与连接应按用户指令保留。生成工作流不代表执行。'},...(Array.isArray(value.history)?value.history.slice(-12).filter(m=>['user','assistant'].includes(m?.role)&&typeof m.content==='string').map(m=>({role:m.role,content:m.content.slice(0,16000)})):[]),{role:'user',content:JSON.stringify({instruction,currentWorkflow:workflow?.prompt||null,nodes:definitions})}],{moduleId:'drawing'});
           let candidate;try{candidate=JSON.parse(result.text.replace(/^\s*```(?:json)?\s*/,'').replace(/\s*```\s*$/,''));}catch{}
           result={...result,explanation:candidate?.explanation||result.text,workflow:candidate?.workflow||null};
         }
@@ -792,25 +722,16 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
         else { fields(value,[]); if (action==='connect') result=await drawing.connect(); else if (action==='launch') {drawingManager.assertIdle();result=await drawing.launch();await showProcessLog(result);drawingStartup?.start({owned:result.starting===true});} else if (action==='workflows/scan') result=await drawing.scan(); else if(action==='open-ui'){const url=drawing.connected();if(openComfyUI)await openComfyUI(url);result={url,opened:!!openComfyUI};}else throw new WorkbenchError(404,'找不到这个绘图接口。'); }
         return json(res,200,result);
       }
-      const minecraftRoute=pathname.match(/^\/api\/modules\/mc-play\/(state|connection|connect|disconnect|command|open-auth|skin(?:\/(?:image|apply|reset))?)$/);
+      const minecraftRoute=pathname.match(/^\/api\/modules\/mc-play\/(state|connection|connect|disconnect|command|open-auth)$/);
       if(minecraftRoute) {
         if(!store.module('mc-play').enabled)throw new WorkbenchError(409,'请先添加 MC 陪玩模块。');
         const action=minecraftRoute[1];
         if(action==='state' && req.method==='GET')return json(res,200,minecraft.state());
-        if(action==='skin' && req.method==='GET')return json(res,200,{skin:minecraft.skin.state()});
-        if(action==='skin' && req.method==='PUT'){minecraft.skin.save(await body(req,768*1024));return json(res,200,minecraft.state());}
-        if(action==='skin' && req.method==='PATCH'){minecraft.skin.configure(await body(req));return json(res,200,minecraft.state());}
-        if(action==='skin/image' && req.method==='GET'){
-          const image=minecraft.skin.resource.image(url.searchParams.get('revision'));
-          res.writeHead(200,{'content-type':'image/png','cache-control':'no-store','content-length':image.bytes.length,'x-content-type-options':'nosniff'});return res.end(image.bytes);
-        }
         if(action==='connection' && req.method==='PUT')return json(res,200,minecraft.configure(await body(req)));
         if(req.method!=='POST')throw new WorkbenchError(405,'这个 MC 陪玩接口需要 POST 请求。');
         const value=await body(req);
         if(action==='command')return json(res,200,await minecraft.command(value));
         fields(value,[]);
-        if(action==='skin/apply'){minecraft.skin.startApply();return json(res,202,minecraft.state());}
-        if(action==='skin/reset'){minecraft.skin.startReset();return json(res,202,minecraft.state());}
         if(action==='connect')return json(res,200,await minecraft.connect(appUrl));
         if(action==='disconnect')return json(res,200,await minecraft.disconnect());
         if(action==='open-auth') {
@@ -1015,7 +936,14 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
         else {
           fields(value, []);
           if (action === 'enable' || action === 'disable') {
-            await setModuleEnabled(definition.id,action==='enable');
+            if(definition.id==='companion'&&action==='disable')companion.hide();
+            if(definition.id==='companion-lite'&&action==='disable')liteCompanion.cancel();
+            if(definition.id==='mc-play' && action==='disable')await minecraft.disconnect();
+            if(definition.id==='qq' && action==='disable'){ensureQQ();await qq.disconnect({stopRuntime:true});instanceCoordination?.releaseQQ();}
+            const changed=store.module(definition.id).enabled!==(action==='enable');
+            store.setEnabled(definition.id, action === 'enable');
+            if(changed&&['character-lite','character-full','companion-lite','companion'].includes(definition.id))characterPackages.invalidate();
+            if(action==='enable')await characterPackages.prepare(definition.id);
           }
           else if (action === 'open') store.openModule(definition.id);
           else return json(res, 200, await checkPaths(store, definition));
@@ -1058,7 +986,8 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
     } catch (error) {
       req.resume();
       if (res.headersSent || res.destroyed) { res.destroy(); return; }
-      json(res, error instanceof WorkbenchError ? error.status : 500, { error: error instanceof WorkbenchError ? error.message : '本地服务处理失败，请稍后重试。' });
+      const knownError=error instanceof WorkbenchError||error instanceof SkinError;
+      json(res, knownError ? error.status : 500, { error: knownError ? error.message : '本地服务处理失败，请稍后重试。' });
     }finally{if(legacyMutation)legacyMutations--;}
   }
 
@@ -1102,7 +1031,7 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
   await writeFile(join(resolve(dataDir),'mcp-connection.json'),JSON.stringify({url:appUrl+'/mcp',token:sharedAI.mcpToken}),{encoding:'utf8',mode:0o600});
   return {
     url: `http://${expectedHost}`,
-    context:mcpContext,
+    context:{store,life,voice,voiceStudio,voiceResources,visionExtension,companion,liteCompanion,sharedAI,characterResources,ensureQQ,getQQRuntime:()=>qqRuntime,ensureTraining,installations,drawing,drawingManager,drawingCompletion,instanceManager,components,resourceStorage},
     async close({stopQQ=false}={}) {
       // 显式停止失败时保留管理接口，允许重试；成功后再进入不可逆的整体关闭。
       if(stopQQ&&!closed&&store.module('qq').enabled){ensureQQ();await qq.disconnect({stopRuntime:true});}
@@ -1145,6 +1074,6 @@ export async function createWorkbench({ dataDir = join(root, 'data-workbench'), 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const app = await createWorkbench({ dataDir: process.env.AI_FUTURE_WORKBENCH_DATA_DIR || join(root, 'data-workbench'), port: Number(process.env.PORT || 17881) });
-  console.log(`小念的创作笔记：${app.url}`);
+  console.log(`AI-未来 统一工作台：${app.url}`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => { await app.close(); process.exit(0); });
 }

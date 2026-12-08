@@ -578,29 +578,16 @@ let bridgeProc = null;
 let bridgeLog = '';
 const externalReplyTasks = new Map();
 function externalReplyKey(cardName, conversationId, replyToAt) { return JSON.stringify([cardName, conversationId, replyToAt]); }
-function publicExternalReplyTask(task, ended = false) {
-  const { taskId, cardName, conversationId, replyToAt, backend, phase, queuedAt, startedAt, personaId,
-    round, partialText, previewRevision, activityRevision, lastActivityAt } = task;
-  return { taskId, cardName, conversationId, replyToAt, backend, phase, queuedAt, startedAt, personaId,
-    round, partialText, previewRevision, activityRevision, lastActivityAt, canStop: !ended, allowWrite: false, ...(ended ? { ended: true } : {}) };
-}
-function endExternalReplyTask(key) {
-  const task = externalReplyTasks.get(key);
-  if (!task) return;
-  externalReplyTasks.delete(key);
-  task.previewRevision++;
-  chatEvents.publish(publicExternalReplyTask(task, true));
-}
-function clearExternalReplyTasks() {
-  for (const key of externalReplyTasks.keys()) endExternalReplyTask(key);
-}
 function currentReplyTask(cardName, conversationId, pending, cfg, codexState) {
   const owned = (codexState.tasks || []).filter((task) => task.cardName === cardName && task.conversationId === conversationId
     && (task.phase === 'stopping' || pending.some((message) => message.at === task.replyToAt)));
   if (owned.length) return owned.find((task) => task.phase !== 'queued') || owned[0];
   const claimed = [...externalReplyTasks.values()].find((task) => task.cardName === cardName && task.conversationId === conversationId
     && pending.some((message) => message.at === task.replyToAt));
-  if (claimed) return publicExternalReplyTask(claimed);
+  if (claimed) {
+    const { cardName: card, conversationId: id, replyToAt, backend, phase, queuedAt, startedAt, personaId } = claimed;
+    return { cardName: card, conversationId: id, replyToAt, backend, phase, queuedAt, startedAt, personaId, canStop: true, allowWrite: false };
+  }
   const target = pending.at(-1);
   if (!target) return null;
   return { cardName, conversationId, replyToAt: target.at, backend: cfg.backend,
@@ -611,7 +598,7 @@ function replyTaskText(task) {
   if (task.stopError) return task.stopError;
   const labels = {
     queued: '已排队，等待开始回复…', 'checking-login': '正在检查本机登录状态…', preparing: '正在读取当前对话与卡片内容…',
-    starting: task.backend === 'openai' ? '正在连接模型…' : '正在连接 Codex…', thinking: '正在思考…', reading: '正在读取资料…', summarizing: '正在整理较早的对话…',
+    starting: '正在连接 Codex…', thinking: '正在思考…', reading: '正在读取资料…', summarizing: '正在整理较早的对话…',
     'preparing-write': '已理解写入要求，正在准备保存…',
     'running-tool': '正在处理资料…', generating: '正在生成回复…', reconnecting: '连接中断，正在尝试恢复…',
     recovering: '正在重新建立连接（自动恢复 1/1），已收到的内容已保留…', finalizing: '回复已生成，正在核验…',
@@ -619,7 +606,7 @@ function replyTaskText(task) {
     'waiting-service': '这条消息目前没有正在运行的回复任务，可停止等待后重新发送。',
     stopping: '正在停止本轮回复，确认相关进程退出后会结束等待…',
   };
-  return (task.round > 1 ? '第 ' + task.round + ' 步 · ' : '') + (labels[task.phase] || '正在等待回复…') + (task.allowWrite ? ' 本轮已获准写入，停止不会撤回已经保存的正文。' : '');
+  return (labels[task.phase] || '正在等待回复…') + (task.allowWrite ? ' 本轮已获准写入，停止不会撤回已经保存的正文。' : '');
 }
 function bridgeStatus() { return { running: !!bridgeProc, log: bridgeLog.slice(-600) }; }
 function startBridge() {
@@ -639,17 +626,17 @@ function startBridge() {
   proc.stderr.on('data', push);
   proc.on('error', (error) => { if (bridgeProc === proc) bridgeProc = null; push('\n[桥启动失败] ' + error.message); });
   proc.on('exit', () => {
-    if (bridgeProc === proc) { bridgeProc = null; clearExternalReplyTasks(); }
+    if (bridgeProc === proc) { bridgeProc = null; externalReplyTasks.clear(); }
     push('\n[桥已退出]');
   });
   bridgeLog += '\n[桥已启动]';
   return bridgeStatus();
 }
 function stopBridge() {
-  clearExternalReplyTasks();
   if (!bridgeProc) return bridgeStatus();
   const p = bridgeProc;
   bridgeProc = null;
+  externalReplyTasks.clear();
   p.kill();
   bridgeLog += '\n[桥已停止]';
   return bridgeStatus();
@@ -975,7 +962,7 @@ function executeCardTool(task, target, tool, args) {
     const proposal = { id: randomUUID(), summary: args.summary, files: validated, before, requestAt: task.replyToAt, contextRevision: getChatContextRevision(ROOT, name, task.conversationId) };
     if (proposalText(proposal).length > 90000) throw new Error('完整稿过长，请分模块准备');
     task.proposal = proposal;
-    return { proposalId: proposal.id, saved: false, replyReady: 'proposal', files: validated.map(file => file.path), instruction: '程序会在最终答复自动附上完整稿。请简短说明并等待用户下一条消息确认，本轮不能 apply。' };
+    return { proposalId: proposal.id, saved: false, files: validated.map(file => file.path), instruction: '程序会在最终答复自动附上完整稿。请简短说明并等待用户下一条消息确认，本轮不能 apply。' };
   }
   if (tool === 'apply_card_changes') {
     const proposal = currentCardProposal(name, task.conversationId);
@@ -1317,20 +1304,19 @@ const routes = {
     }
     // 先持久关闭身份，再中断运行；迟到成功和失败都无法重新落入对话。
     let partialAt = '';
-    const partialTask = codexTask?.partialText ? codexTask : externalTask;
-    if (partialTask?.partialText) {
+    if (codexTask?.partialText) {
       partialAt = new Date(Math.max(Date.now(), lastChatTimestamp + 1)).toISOString();
       const bytes = readRawChatBytes();
       const separator = bytes.length && bytes.at(-1) !== 10 ? Buffer.from('\n') : Buffer.alloc(0);
       const partial = { role: 'agent', at: partialAt, text: '本次回复已停止，以下为未完成片段。', cardName: name,
-        conversationId, personaId: partialTask.personaId, replyToAt: body.replyToAt, error: true, partialText: partialTask.partialText };
+        conversationId, personaId: codexTask.personaId, replyToAt: body.replyToAt, error: true, partialText: codexTask.partialText };
       files.push([CHAT_FILE, Buffer.concat([bytes, separator, Buffer.from(JSON.stringify(partial) + '\n', 'utf8')])]);
     }
     writeFilesAtomically(files);
     if (partialAt) lastChatTimestamp = Date.parse(partialAt);
     chatEvents.refresh(name, conversationId);
-    endExternalReplyTask(key);
     await codexBridge.cancel(name, conversationId, body.replyToAt);
+    externalReplyTasks.delete(key);
     if (bridgeProc?.connected) {
       try { bridgeProc.send({ type: 'cancel-reply', cardName: name, conversationId, replyToAt: body.replyToAt }, () => {}); } catch { /* 身份已关闭，迟到回写仍被拒绝 */ }
     }
@@ -1579,8 +1565,7 @@ const routes = {
       const task = externalReplyTasks.get(key);
       if (name === 'task-finish') {
         if (task && task.claimId !== body.claimId) throw Object.assign(new Error('回复任务已变化'), { statusCode: 409 });
-        endExternalReplyTask(key);
-        chatEvents.refresh(cardName, conversationId);
+        externalReplyTasks.delete(key);
         return { ok: true };
       }
       const pending = pendingChat(cardName, conversationId);
@@ -1590,14 +1575,10 @@ const routes = {
         if (pending.at(-1)?.at !== replyToAt || task) throw Object.assign(new Error('回复任务已关闭、变化或已被领取'), { statusCode: 409 });
         const target = pending.at(-1);
         const claimId = randomUUID();
-        const startedAt = new Date().toISOString();
         const tools = fs.existsSync(path.join(cardDir(cardName), 'src')) ? CARD_TOOLS.filter(tool => !target.retryOfAt || tool.function.name === 'read_card') : [];
-        const claimed = { cardName, conversationId, replyToAt, claimId, taskId: randomUUID(), tools, generations: new Map(), toolResults: new Map(), toolOutcomes: [],
-          replyToAts: pending.map((message) => message.at), backend: 'openai', phase: 'preparing', round: 1,
-          partialText: '', previewRevision: 1, activityRevision: 0, lastActivityAt: startedAt,
-          queuedAt: target.at, startedAt, personaId: target.personaId || 'xiaoxi' };
-        externalReplyTasks.set(key, claimed);
-        chatEvents.publish(publicExternalReplyTask(claimed));
+        externalReplyTasks.set(key, { cardName, conversationId, replyToAt, claimId, tools, generations: new Map(), toolResults: new Map(), toolOutcomes: [],
+          replyToAts: pending.map((message) => message.at), backend: 'openai', phase: 'preparing',
+          queuedAt: target.at, startedAt: new Date().toISOString(), personaId: target.personaId || 'xiaoxi' });
         return { ok: true, claimId, tools };
       }
       if (!task || !body.claimId || task.claimId !== body.claimId || !pending.some((message) => message.at === replyToAt)) {
@@ -1620,25 +1601,8 @@ const routes = {
         return result;
       }
       if (body.phase !== undefined) {
-        if (!['waiting-model','starting','thinking','reading','running-tool','generating','reconnecting','finalizing'].includes(body.phase)) throw new Error('回复阶段不正确');
-      }
-      if (body.round !== undefined) {
-        if (!Number.isInteger(body.round) || body.round < 1 || body.round > 13) throw new Error('回复步骤不正确');
-      }
-      if (body.partialText !== undefined && (typeof body.partialText !== 'string' || body.partialText.length > 100000)) throw new Error('回复片段必须是不超过 100000 字的正文');
-      if (body.activityRevision !== undefined && (!Number.isSafeInteger(body.activityRevision) || body.activityRevision < 0)) throw new Error('回复活动版本不正确');
-      // 空状态只是桥的存活核对；只有递增活动版本可以延长模型/工具的真实活动时间。
-      if (body.activityRevision !== undefined && body.activityRevision < task.activityRevision) return { ok: true };
-      if (body.round !== undefined && body.round < task.round) throw new Error('回复步骤不能回退');
-      const hasActivity = body.activityRevision !== undefined && body.activityRevision > task.activityRevision;
-      if (body.partialText !== undefined && body.partialText !== task.partialText && !hasActivity) throw new Error('正文片段更新需要新的活动版本');
-      const next = { phase: body.phase ?? task.phase, round: body.round ?? task.round, partialText: body.partialText ?? task.partialText };
-      const changed = Object.keys(next).some((key) => task[key] !== next[key]);
-      if (changed || hasActivity) {
-        Object.assign(task, next);
-        if (hasActivity) { task.activityRevision = body.activityRevision; task.lastActivityAt = new Date().toISOString(); }
-        task.previewRevision++;
-        chatEvents.publish(publicExternalReplyTask(task));
+        if (body.phase !== 'waiting-model') throw new Error('回复阶段不正确');
+        task.phase = body.phase;
       }
       return { ok: true };
     }
@@ -1676,14 +1640,13 @@ const routes = {
     if (task?.toolOutcomes.length) text += '\n\n' + task.toolOutcomes.join('\n');
     if (task?.proposal && !body.error) text += '\n\n' + proposalText(task.proposal);
     const at = appendChatMessage('agent', text, cardName, conversationId, personaId, { retryOfAt: pending.retryOfAt, retrySourceUserAt: pending.retrySourceUserAt,
-      replyToAt: pending.at, replyToAts: task?.replyToAts || pendingMessages.map((message) => message.at), module: pending.module, personaName: pending.personaName,
-      error: !!body.error, partialText: body.error ? task?.partialText : undefined });
+      replyToAt: pending.at, replyToAts: task?.replyToAts || pendingMessages.map((message) => message.at), module: pending.module, personaName: pending.personaName, error: !!body.error });
     if (task?.proposal && !body.error) {
       const file = cardProposalFile(cardName, conversationId);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeText(file, JSON.stringify({ ...task.proposal, shownAt: at, shownHash: createHash('sha256').update(text).digest('hex') }, null, 2) + '\n');
     }
-    endExternalReplyTask(key);
+    externalReplyTasks.delete(key);
     if (pending.retryOfAt && !body.error) selectNewRetryVersion(cardName, conversationId, at);
     return { ok: true };
   },
@@ -1987,9 +1950,6 @@ const server = http.createServer(async (req, res) => {
       const conversationId = String(url.searchParams.get('conversationId') || '');
       conversations.get(name, conversationId);
       const tasks = codexBridge.status().tasks.filter(task => task.cardName === name && task.conversationId === conversationId);
-      const pending = pendingChat(name, conversationId);
-      tasks.push(...[...externalReplyTasks.values()].filter(task => task.cardName === name && task.conversationId === conversationId
-        && pending.some(message => message.at === task.replyToAt)).map(task => publicExternalReplyTask(task)));
       chatEvents.connect(req, res, { cardName: name, conversationId }, tasks);
       return;
     }
@@ -2214,12 +2174,6 @@ const HTML = `<!doctype html>
   .chat-module-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .chat-reply-controls { display: flex; align-items: center; gap: 7px; margin-top: 7px; color: var(--star-muted); font-size: 11px; }
   .chat-reply-controls button { padding: 2px 8px; font-size: 12px; }
-  .chat-reply-progress { height: 3px; min-width: 160px; max-width: 320px; overflow: hidden; border-radius: 4px; margin-top: 10px; background: var(--star-well-border); }
-  .chat-reply-progress-indicator { display: block; width: 34%; height: 100%; border-radius: inherit; background: var(--star-agent); transform: translateX(100%); opacity: .5; }
-  .chat-reply-progress[data-active="true"] .chat-reply-progress-indicator { animation: chat-reply-activity 1.8s ease-in-out infinite; opacity: 1; }
-  .chat-reply-activity { display: block; margin-top: 5px; color: var(--star-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-  @keyframes chat-reply-activity { from { transform: translateX(-110%); } to { transform: translateX(305%); } }
-  @media (prefers-reduced-motion: reduce) { .chat-reply-progress[data-active="true"] .chat-reply-progress-indicator { animation: none; } }
   .chat-usage { max-width: 100%; color: var(--star-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
   .chat-usage summary { cursor: pointer; }
   .chat-usage div { margin-top: 3px; }
@@ -4101,7 +4055,6 @@ function renderChat(focusConversationId, locateMessage) {
           else cached.streamPreview.textContent = value;
         }
         cached.streamPreview.hidden = !value; cached.streamLabel.hidden = !value;
-        recovery.updatePendingControls(m, cached.bubble);
         nextRows.set(key, cached); nodes.push(cached.node); return;
       }
       if (cached && cached.draft === draft && (draft || cached.signature === rowSignature)) {

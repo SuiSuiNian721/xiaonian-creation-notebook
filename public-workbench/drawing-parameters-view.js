@@ -3,7 +3,6 @@ import {openCharacterResources} from './character-resources-ui.js';
 import {loraServiceChoices} from './drawing-completion-view.js';
 import {isSeedField,inferSeedMode,randomSeed} from './drawing-seeds.js';
 import {imageAccept,nativeImageMarkup,mountDrawingImages} from './drawing-image-inputs.js';
-import {mountSizePresets} from './drawing-size-presets.js';
 
 const LABELS={text:'提示词',prompt:'提示词',positive_prompt:'正面提示词',negative_prompt:'负面提示词',resolution:'分辨率',width:'宽度',height:'高度',steps:'采样步数',seed:'绘图种子',noise_seed:'绘图种子',cfg:'引导强度',denoise:'重绘强度',sampler_name:'采样器',scheduler:'调度器',image:'参考图',batch_size:'张数',filename_prefix:'文件名前缀',unet_name:'扩散模型',clip_name:'文本编码器',vae_name:'图像编解码器',ckpt_name:'模型',lora_name:'LoRA 文件',strength_model:'模型权重',strength_clip:'文本权重',strength:'权重'};
 const CHOICES={default:'默认',auto:'自动',none:'无',normal:'标准',simple:'简单',karras:'卡拉斯',exponential:'指数',sgm_uniform:'均匀噪声',ddim_uniform:'均匀隐式去噪',beta:'贝塔分布',linear_quadratic:'线性二次',kl_optimal:'最优散度',euler:'欧拉',euler_ancestral:'欧拉祖先',heun:'霍恩',heunpp2:'改进霍恩二阶',er_sde:'随机微分采样',lms:'线性多步',ddim:'隐式去噪',dpm_2:'二阶扩散',dpm_2_ancestral:'二阶祖先扩散',dpm_fast:'快速扩散',dpm_adaptive:'自适应扩散',dpmpp_2s_ancestral:'二阶单步祖先扩散',dpmpp_2m:'二阶多步扩散',dpmpp_sde:'随机微分扩散',dpmpp_2m_sde:'二阶多步随机扩散',dpmpp_3m_sde:'三阶多步随机扩散',uni_pc:'统一预测校正',uni_pc_bh2:'统一预测校正二阶',fixed:'固定',random:'随机',randomize:'随机',enabled:'启用',disabled:'关闭',enable:'启用',disable:'关闭',cpu:'处理器',gpu:'显卡',Equal:'相等','Starts With':'以指定文字开头','Ends With':'以指定文字结尾'};
@@ -49,7 +48,6 @@ export function mountDrawingParameters(root,{ctx,workflow,values,adjustments={},
   const unavailable=()=>!lora?.available&&adjustments.loras?.some(item=>item.name)||!reference?.available&&adjustments.images?.length>0||imageControls?.hasUnavailableImages();
   root.innerHTML=`<fieldset class="drawing-parameter-fields" aria-label="绘图参数">${unavailable()?`<div class="drawing-unavailable-adjustments" id="drawing-unavailable-adjustments" role="status"><span>已保存的附加参数暂不可用</span>${help([lora?.reason,reference?.reason,'连接支持此工作流的 ComfyUI 后，已保存的 LoRA 和参考图会恢复。'].filter(Boolean).join(' '),'附加参数不可用原因')}<button type="button" class="text-link" id="drawing-clear-unavailable">移除不可用参数</button></div>`:''}${section('reference','图片输入',groups.reference,referenceExtra)}${section('prompts','提示词',groups.prompts)}${section('rewrite','提示词改写',groups.rewrite)}${section('size','尺寸',groups.size)}${section('sampling','采样',groups.sampling)}${section('lora','LoRA',groups.lora,loraExtra)}${groups.advanced.length?`<details class="drawing-advanced"><summary>更多参数</summary>${fieldMarkup(groups.advanced)}</details>`:''}</fieldset>`;
   const extraLoras=find('#drawing-extra-loras'),extraImages=find('#drawing-extra-references');
-  const sizePresets=mountSizePresets(root,fields);
   let sequence=0;
   function readValues(){const result={};for(const field of fields){const input=find(`[data-parameter="${CSS.escape(field.key)}"]`);result[field.key]=!input?(Object.hasOwn(values,field.key)?values[field.key]:field.value):field.type==='number'?Number(input.value):field.type==='boolean'?input.checked:field.type==='select'?(field.choices.find(value=>String(value)===input.value)??input.value):input.value;}return result;}
   function enabled(field,currentValues=readValues()){return !(field.presentation?.enabledWhen||[]).some(rule=>currentValues[rule.key]!==rule.equals);}
@@ -92,7 +90,7 @@ export function mountDrawingParameters(root,{ctx,workflow,values,adjustments={},
       const size=find('[data-reference-size]');size.closest('.field').hidden=!hasImages;size.disabled=!hasImages;
       const denoise=find('[data-image-denoise]');if(denoise){denoise.closest('.field').hidden=!hasImages;denoise.disabled=!hasImages;}
     }
-    sizePresets.sync();imageControls?.sync();
+    imageControls?.sync();
   }
   function addLora(value={},focus=false){
     if(extraLoras.children.length>=16)return;

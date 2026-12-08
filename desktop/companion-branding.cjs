@@ -8,7 +8,7 @@ function companionBranding(value,mode='text'){
     // containing spaces. Leave the remainder of an unquoted path line intact.
     return input.replace(/(?:https?|file):\/\/[^\s<>"']+|["'](?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n]*?["']|(?:[A-Za-z]:[\\/]|\\\\|\/)[^\r\n\t<>"']*|\bProject AIRI\b|\bWelcome to AIRI\b|(?<![\w@.\\/-])AIRI[ \t]*(?:官方提供商|Official Providers?\b|Cloud\b|Editor\b|角色卡|Cards?\b)|(?<![\w@.\\/-])AIRI(?![\w.\\/-])/gi,match=>{
       if(/^(?:(?:https?|file):\/\/|["']|[A-Za-z]:[\\/]|\\\\|\/)/i.test(match))return match;
-      if(/^Project /i.test(match))return '小念的创作笔记';
+      if(/^Project /i.test(match))return 'AI-未来';
       if(/^Welcome /i.test(match))return '虚拟陪伴';
       if(/官方提供商|Official Providers?|Cloud/i.test(match))return '第三方云端服务';
       if(/Editor/i.test(match))return '角色编辑器';

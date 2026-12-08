@@ -21,7 +21,7 @@ export function renderDrawingJobs(node, allJobs, actions) {
     const previousResults = new Map([...node.querySelectorAll('[data-result-id]')].map(item => [item.dataset.resultId, { node: item, playing: [...item.querySelectorAll('video,audio')].some(media => !media.paused) }]));
     signatures.set(node, signature);
     node.innerHTML = jobs.length ? jobs.map(job => `<article class="drawing-job">
-      <div class="drawing-job-title"><strong>${e(job.workflowName)}</strong><div class="drawing-job-tools"><span class="status-chip ${job.status === 'completed' ? 'good' : ''}">${e(job.cancelRequestedAt && active.has(job.status) ? '正在取消' : labels[job.status] || job.status)}</span>${actions.remove&&['completed','failed','cancelled'].includes(job.status)?`<button type="button" class="text-link" data-job-remove="${e(job.id)}" aria-label="移除 ${e(job.workflowName)} 的记录" title="仅从列表移除，保留作品文件">移除</button>`:''}</div></div>
+      <div class="drawing-job-title"><strong>${e(job.workflowName)}</strong><span class="status-chip ${job.status === 'completed' ? 'good' : ''}">${e(job.cancelRequestedAt && active.has(job.status) ? '正在取消' : labels[job.status] || job.status)}</span></div>
       <div class="drawing-job-meta">${job.characterName ? `<span>${e(job.characterName)}</span>` : ''}<time>${e(new Date(job.createdAt).toLocaleString('zh-CN'))}</time></div>
       ${job.seeds?.length ? `<details class="drawing-job-seeds" data-job-seeds="${e(job.id)}" ${expandedSeeds.has(job.id)?'open':''}><summary>本次种子</summary><dl>${job.seeds.map(seed=>`<dt>${e(seed.label)}</dt><dd>${e(seed.value)}</dd>`).join('')}</dl></details>` : ''}
       ${job.progress && job.status === 'running' ? '<div class="drawing-progress"><progress aria-label="生成进度"></progress><span></span></div>' : ''}
@@ -35,7 +35,6 @@ export function renderDrawingJobs(node, allJobs, actions) {
     </article>`).join('') : '<div class="drawing-empty">暂无工作流结果</div>';
     node.querySelectorAll('[data-job-refresh]').forEach(button => { button.onclick = () => actions.refresh(button, button.dataset.jobRefresh); });
     node.querySelectorAll('[data-job-cancel]').forEach(button => { button.onclick = () => actions.cancel(button, button.dataset.jobCancel); });
-    node.querySelectorAll('[data-job-remove]').forEach(button => { button.onclick = () => actions.remove(button, button.dataset.jobRemove); });
     node.querySelectorAll('[data-image-view]').forEach(button => { button.onclick = () => actions.view(button.dataset.imageView); });
     node.querySelectorAll('[data-image-library]').forEach(button=>{button.onclick=()=>actions.save({url:button.dataset.imageLibrary,name:button.dataset.imageName});});
     node.querySelectorAll('[data-result-id]').forEach(item => {

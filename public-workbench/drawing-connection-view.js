@@ -13,7 +13,7 @@ export function mountConnection(root, ctx, {launcher=false}={}) {
   let saved = module.config;
   const values = {...saved,...ctx.drafts.read(key,{})};
   if (!values.serviceUrl?.trim()) values.serviceUrl='http://127.0.0.1:8188';
-  root.innerHTML = `<section class="panel glass drawing-config"><div class="panel-heading"><h2>${launcher ? 'ComfyUI 环境' : '绘图连接'}</h2>${launcher ? '<button class="button small" type="button" id="discover-comfy">检测本机 ComfyUI</button>' : help('与 ComfyUI 启动器共用服务地址及服务输出目录；也可直接连接远端 ComfyUI。角色作品的保存位置在绘图页设置。','绘图连接说明')}</div>
+  root.innerHTML = `<section class="panel glass drawing-config"><div class="panel-heading"><h2>${launcher ? 'ComfyUI 环境' : '绘图连接'}</h2>${launcher ? '<button class="button small" type="button" id="discover-comfy">检测本机 ComfyUI</button>' : help('与 ComfyUI 启动器共用服务地址及作品目录；也可直接连接远端 ComfyUI。','绘图连接说明')}</div>
     <div data-environment-root></div><form id="module-config-form">${fields.map(field => `<div class="field"><div class="field-label"><label for="config-${e(field.key)}">${e(field.label)}</label>${help(field.help,field.label+'说明')}</div><input id="config-${e(field.key)}" name="${e(field.key)}" type="${field.type==='url'?'url':'text'}" value="${e(values[field.key] || '')}" placeholder="${e(field.placeholder)}"><p class="path-result" data-path-result="${e(field.key)}"></p></div>`).join('')}
     <div class="form-actions"><p class="form-feedback" role="status" id="config-feedback"></p><button type="button" id="check-paths" class="button">检查路径</button><button type="submit" id="save-module-config" class="button primary">保存配置</button></div></form>
     </section>`;

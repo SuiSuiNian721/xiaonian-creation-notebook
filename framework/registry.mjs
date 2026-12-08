@@ -5,7 +5,7 @@ const comfyDiscovery = { name:'ComfyUI 本体' };
 const comfySettings = [
   pathSetting('comfyPath', 'ComfyUI 目录', 'directory', 'E:\\ComfyUI', '填写 ComfyUI 本体目录，包含 main.py、server.py、nodes.py 和 comfy 文件夹。检测也支持便携包根目录。'),
   pathSetting('workflowPath', '工作流目录', 'directory', 'E:\\ComfyUI工作流', '扫描 JSON 工作流并导入副本，原文件保持不变。'),
-  pathSetting('outputPath', 'ComfyUI 输出目录', 'directory', 'E:\\AI出图', '用于本机 ComfyUI 的启动参数。角色绘图的成品保存位置在绘图页单独设置。'),
+  pathSetting('outputPath', '作品目录', 'directory', 'E:\\AI出图', '成品另存于此目录的 AI未来工作台 文件夹，原始文件不覆盖。'),
   urlSetting('http://127.0.0.1:8188', '两个工作区共用此 ComfyUI 地址。保存后主动连接，保存本身不启动或连接服务。'),
 ];
 

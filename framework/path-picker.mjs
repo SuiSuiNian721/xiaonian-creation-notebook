@@ -23,7 +23,7 @@ export class PathPicker{
   async choose(value){
     fields(value,['moduleId','target','field','trainingType','kind','currentPath']);
     const module=knownModule(value.moduleId);identifier(value.field,'路径字段');this.active(module.id);
-    if(!['file','directory'].includes(value.kind)||!['module','training','pipeline','drawing-output'].includes(value.target))throw new WorkbenchError(400,'请选择文件或文件夹。');
+    if(!['file','directory'].includes(value.kind)||!['module','training','pipeline'].includes(value.target))throw new WorkbenchError(400,'请选择文件或文件夹。');
     let field,kind;
     if(value.target==='module'){
       field=module.settings.find(field=>field.key===value.field&&field.type==='path');kind=field?.pathKind;
@@ -31,7 +31,6 @@ export class PathPicker{
         const [label,pathKind]=voicePaths[value.field];field={key:value.field,label};kind=pathKind;
       }
     }
-    else if(module.id==='drawing'&&value.target==='drawing-output'&&value.field==='outputPath'){field={key:value.field,label:'角色绘图输出文件夹'};kind='directory';}
     else if(module.id==='training'&&value.target==='training'){
       identifier(value.trainingType,'训练类型');const form=await this.trainingForm(value.trainingType);
       field=form.sections.flatMap(section=>section.fields).find(field=>field.key===value.field&&[value.kind,'model','either'].includes(trainingPathKind(field,value.trainingType)));kind=trainingPathKind(field,value.trainingType);

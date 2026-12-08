@@ -106,8 +106,6 @@ try {
     await click('#companion-tab-'+view);
     if(view==='stage'){
       const stage=[...host.windows.values()].find(window=>window.kind==='stage').webContents;
-      await wait('内置模型目录',()=>stage.executeJavaScript('document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("display-models").displayModels.some(model=>model.id==="display-model-builtin-ds-whale")'));
-      await stage.executeJavaScript('document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("settings-stage-model-selection").selected="";void 0');
       await wait('无模型空状态',()=>js('!!document.querySelector("#companion-stage-empty:not([hidden])")'));
       await wait('无模型渲染状态完成初始化',()=>stage.executeJavaScript('document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("settings-stage-model").stageModelRenderer==="disabled"'));
       assert.equal(host.model.available,false);assert.equal(await js('document.querySelector("#companion-desktop").disabled'),true);

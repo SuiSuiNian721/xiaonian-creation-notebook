@@ -7,14 +7,13 @@
     "Use minecraft-data 3.119.0 to match the installed protocol libraries and declare the runtime TypeScript dependency.",
     "Inherit the runtime working directory when Windows rejects a sandbox cwd of 260 or more characters; retain absolute entry paths and the existing filesystem permission roots.",
     "Spell out the same sandbox-source and npm dependency subtrees in filesystem read permissions to avoid Windows MAX_PATH directory auto-detection failures, without granting parent or sibling directories.",
-    "Expose placeBlockAt for exact-coordinate building using native world objects, exact inventory matching, occupied-target protection, and verified placement results.",
-    "Exclude dynamically registered workbench peer bots from cognitive chat and pause control while retaining visible chat history and human or explicit workbench instructions."
+    "Expose placeBlockAt for exact-coordinate building using native world objects, exact inventory matching, occupied-target protection, and verified placement results."
   ],
   "files": [
     {
       "path": "upstream/src/cognitive/index.ts",
       "originalSha256": "18ac082b8b8c815342ec23d3e817550d53da69fd9759d07edc15fe29d418a6eb",
-      "adaptedSha256": "0afaf71f62135539194f29a3d7093dcd2c73e892d8c93cf3de75bb12f007baa9"
+      "adaptedSha256": "89778bb6415aaf9b7533e12c172ae76adf45848d993b890613bc023dbc2b4361"
     },
     {
       "path": "upstream/src/cognitive/conscious/brain.ts",

@@ -23,7 +23,7 @@ if (['drawing','drawing-manager','launcher-split','process-log'].includes(qaSuit
 const qa = process.env.AI_FUTURE_WORKBENCH_QA === '1';
 const qaDir = process.env.AI_FUTURE_WORKBENCH_QA_DIR || path.join(root,'qa',`workbench-${Date.now()}`);
 const isolatedProfile = process.env.AI_FUTURE_WORKBENCH_PROFILE_DIR;
-app.setName('小念的创作笔记');
+app.setName('AI未来 工作台');
 app.setPath('userData', qa ? path.join(qaDir,'profile') : isolatedProfile ? path.resolve(isolatedProfile) : path.join(app.getPath('appData'),'AI-Future-Workbench'));
 if (!qa && !app.requestSingleInstanceLock()) { app.quit(); return; }
 if (qa) { app.commandLine.appendSwitch('disable-background-timer-throttling'); app.commandLine.appendSwitch('disable-renderer-backgrounding'); }
@@ -95,7 +95,6 @@ app.whenReady().then(async () => {
   companionHost=createCompanionHost(null);
   runtime = await createWorkbench({
     dataDir:qa ? path.join(qaDir,'data') : path.join(app.getPath('userData'),'data'),port:0,
-    drawingOptions:{downloadsDirectory:app.getPath('downloads')},
     companionOptions:{host:companionHost},
     instanceOptionsFactory:async({instanceId,moduleId})=>moduleId==='companion'?{companionOptions:{host:createCompanionHost(instanceId)}}:{},
     openArtifactDirectory:async directory => {const error=await shell.openPath(directory);if(error)throw new Error(error);},
@@ -106,7 +105,7 @@ app.whenReady().then(async () => {
     choosePath:pathDialogs.choosePath,
   });
   window = new BrowserWindow({
-    width:1420,height:960,minWidth:780,minHeight:640,show:!qa,title:'小念的创作笔记',icon:path.join(root,'public-workbench/app.ico'),backgroundColor:'#f3eaf3',autoHideMenuBar:true,
+    width:1420,height:960,minWidth:780,minHeight:640,show:!qa,title:'AI-未来 · 角色创作工作台',backgroundColor:'#f3eaf3',autoHideMenuBar:true,
     webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,preload:path.join(__dirname,'workbench-preload.cjs'),backgroundThrottling:!qa,offscreen:qa,autoplayPolicy:'user-gesture-required'},
   });
   const releaseDownloads=installWorkbenchDownloads({session:window.webContents.session,getBaseURL:()=>runtime.url,getDownloadsPath:()=>app.getPath('downloads')});
@@ -155,7 +154,7 @@ app.whenReady().then(async () => {
   if(qa) qaWrite('error.txt',error.stack || String(error));
   else {
     try { fs.mkdirSync(app.getPath('userData'),{recursive:true}); fs.writeFileSync(path.join(app.getPath('userData'),'startup-error.log'),error.stack || String(error),'utf8'); } catch {}
-    dialog.showErrorBox('小念的创作笔记无法启动',`${error.message}\n\n启动记录保存在应用数据目录的 startup-error.log。`);
+    dialog.showErrorBox('AI-未来 工作台无法启动',`${error.message}\n\n启动记录保存在应用数据目录的 startup-error.log。`);
   }
   app.exit(1);
 });

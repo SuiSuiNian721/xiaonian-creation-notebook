@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import {drawingJobOutputDirectory} from './drawing-preferences.mjs';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { copyFile, mkdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -132,7 +131,7 @@ export async function archiveDrawingResult({ job, output, directory, fetchImpl, 
   let archived = '', archiveError = '';
   if (job.outputPath) {
     try {
-      const destination = await checkedLocalPath(drawingJobOutputDirectory(job)); await mkdir(destination, { recursive: true });
+      const destination = await checkedLocalPath(join(job.outputPath, 'AI未来工作台', job.id)); await mkdir(destination, { recursive: true });
       archived = await insideDirectory(destination, filename); await copyFile(target, archived);
     } catch (error) { archived = ''; archiveError = `作品目录复制失败：${error.code || error.message}`; }
   }

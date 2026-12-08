@@ -13,7 +13,7 @@ test('平台展示文案移除上游品牌，保留接口键与真实链接',()=
 
 test('运行界面的标题使用平台名称，技术标识保持原样',()=>{
   assert.equal(typeof branding.companionBranding,'function');
-  assert.equal(branding.companionBranding('Project AIRI'),'小念的创作笔记');
+  assert.equal(branding.companionBranding('Project AIRI'),'AI-未来');
   assert.equal(branding.companionBranding('Welcome to AIRI'),'虚拟陪伴');
   assert.equal(branding.companionBranding('AIRI'),'虚拟陪伴');
   assert.equal(branding.companionBranding('AIRI_SERVER_PORT'),'AIRI_SERVER_PORT');

@@ -11,31 +11,7 @@ MC 陪玩在统一工作台内使用 AIRI Minecraft 运行端。添加模块后�
 5. 填写“你的游戏名”，让 AIRI 识别主人和跟随目标。
 6. 点击“连接世界”。保存配置、打开页面或重启工作台都不会自动进服。
 
-微软账号缓存只写入对应实例的 `data/instances/<实例 ID>/mc-play/auth`，不复制已有 AIRI 或 Minecraft 登录资料。认证页面固定由桌面宿主打开微软登录地址。
-
-## 多个 Bot
-
-在 MC 陪玩上方点击“新建实例”，每个实例对应一个 Bot。各自保存人设、连接、登录缓存、皮肤、指令与记录；“管理实例”可重命名、停止或归档。关闭标签后 Bot 仍在后台运行，需要退出世界时点击“断开世界”或停止实例。
-
-同一世界中的 Bot 必须使用不同游戏身份。工作台在开始连接时预留名称，微软登录解析出真实名称和 UUID 后再次检查；重复身份会在进服前被阻止，运行端完全退出才释放占用。常见回环地址与 IPv6 等价写法共享检查，任意 DNS 别名是否指向同一服务器不作推断。
-
-同服工作台 Bot 的聊天仍显示在记录中，但默认不触发彼此的 AI，也不能用聊天暂停另一 Bot。真人聊天及工作台内的显式指令继续有效。每个 Bot 仍需独立配置“你的游戏名”。
-
-## Bot 皮肤
-
-1. 打开对应 Bot 的“皮肤”页，导入 64×64 或旧版 64×32 PNG。选择 Steve／Alex 体型；旧版仅支持 Steve。导入只在本地保存，可查看正背面预览。
-2. 连接世界，点击“上传并应用”。首次会把该 PNG 发送到 MineSkin，生成 Minecraft 标准签名纹理。当前支持匿名生成；遇到服务限额或认证错误时可稍后重试，或展开可选的 API Key 设置。Key 仅保存在当前实例，不返回页面。
-3. 世界端安装兼容的 SkinRestorer，Bot 对自己发送换肤命令。只有运行端收到与当前选择一致的服务器玩家资料，界面才显示“世界已同步这套皮肤”。上传成功或命令发送成功不代表已经应用。
-
-应用成功的皮肤在下次连接后自动核对。更换 PNG 或体型后需要重新点击应用；断开世界会取消当前上传与等待，旧结果不能影响新连接。“恢复默认”使用 `/skin clear`，恢复游戏缺省皮肤、关闭自动应用，已导入 PNG 保留。此操作不等于重新获取同名微软账号的皮肤。
-
-### Fabric 1.20.1 局域网世界
-
-开世界的一侧安装 [SkinRestorer 2.11.1+1.20-fabric](https://modrinth.com/mod/skinrestorer/version/ycz7WffZ)，要求 Java 17、Fabric Loader ≥0.15.0。把兼容 JAR 放入该版本实际使用的 `mods` 目录，重启 Minecraft 后再“对局域网开放”。其他玩家通过标准服务端纹理同步看见皮肤，不要求每个人安装这个模组；世界端的网络和换肤权限必须可用。默认允许普通玩家修改自己的皮肤，无需给 Bot OP。
-
-若客户端装有 CustomSkinLoader，建议来源顺序为 `GameProfile` 在 `LocalSkin` 之前，避免同名本地图片遮住服务器的新皮肤。本地文件可保留作为没有服务器纹理时的后备。
-
-2026-11-11 已在念念当前使用的 `E:\MC\.minecraft\versions\fabric-loader-0.19.5-1.20.1` 安装上述模组，并调整这两项来源的顺序，原 PNG 保留；修改前配置在工作台根目录的 `备份\mc-bot-skins-20261111-193226`。尚未打开念念的实际存档，下一次正常启动 Minecraft 时加载。
+微软账号缓存只写入工作台的 `data/mc-play/auth`，不复制已有 AIRI 或 Minecraft 登录资料。认证页面固定由桌面宿主打开微软登录地址。
 
 ## 陪玩
 
@@ -67,14 +43,6 @@ AI 没有启用时，连接仍可用于观察和直接跟随操作，认知规�
 | `POST /api/modules/mc-play/disconnect` | 停止运行端 |
 | `POST /api/modules/mc-play/command` | `instruction / follow / come / pause / resume / chat` |
 | `POST /api/modules/mc-play/open-auth` | 打开当前微软认证页 |
-| `GET /api/modules/mc-play/skin` | 图片、生成和应用的公开状态 |
-| `PUT /api/modules/mc-play/skin` | 校验并保存 PNG |
-| `PATCH /api/modules/mc-play/skin` | 修改体型或可选 MineSkin Key |
-| `GET /api/modules/mc-play/skin/image?revision=…` | 当前皮肤 PNG |
-| `POST /api/modules/mc-play/skin/apply` | 异步生成并应用 |
-| `POST /api/modules/mc-play/skin/reset` | 异步恢复默认，保留 PNG |
-
-实例调用以上接口时添加 `/instances/<实例 ID>` 前缀。皮肤写操作返回完整 MC 状态；应用/恢复返回 HTTP 202，之后轮询 `state` 获取实际结果。
 
 内部模型接口使用每次连接独立的随机令牌。令牌不进入命令行或前端状态，过期会话的请求与返回均会被拒绝。调试服务器、MCP 和 Viewer 不对外启动。
 

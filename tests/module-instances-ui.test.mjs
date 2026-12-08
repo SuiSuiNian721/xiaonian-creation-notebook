@@ -18,7 +18,7 @@ async function run(){
   const api=async(path,body,method=body===undefined?'GET':'POST')=>{const response=await fetch(backend.url+path,{method,...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)})});assert.ok(response.ok,await response.clone().text());return response.json();};
   const install=async id=>{await api('/api/modules/'+id+'/enable',{});const path='/api/modules/'+id+'/resources',plan=await api(path+'/plan',{optionalIds:[]});if(plan.canInstall){await api(path+'/install',{optionalIds:[],planId:plan.planId});for(let i=0;i<100;i++){if((await api(path)).prerequisitesReady)return;await new Promise(resolve=>setTimeout(resolve,30));}}assert.ok((await api(path)).prerequisitesReady);};
   const {character}=await api('/api/characters',{name:'测试小汐',description:'耐心记录每一天'});await api('/api/characters/select',{id:character.id});
-  await install('companion-lite');await install('character-full');await api('/api/modules/qq/enable',{});await api('/api/modules/training/enable',{});await api('/api/modules/drawing/enable',{});
+  await install('companion-lite');await install('character-full');await api('/api/modules/qq/enable',{});await api('/api/modules/training/enable',{});
   await api('/api/ai/config',{provider:'openai',enabled:true,baseUrl:'http://127.0.0.1:9888/v1',model:'fixture'},'PUT');
   await api('/api/instances/migrate-legacy',{});
   const window=new BrowserWindow({show:false,width:1440,height:1000,webPreferences:{offscreen:true,backgroundThrottling:false,contextIsolation:true,nodeIntegration:false}});
@@ -177,17 +177,6 @@ async function run(){
     await js(`location.hash='/module/qq';void 0`);await wait('QQ实例',`document.querySelector('${current} [data-module-persona]')`);await skipTour();assert.equal((await api('/instances/'+(await js(`document.querySelector('${current}').dataset.instanceId`))+'/api/modules/qq/state')).paused,true);
     assert.equal(await js(`document.querySelectorAll('${current} [data-module-persona]').length`),1,'QQ保留唯一的模块内人设入口');
     await screenshot('instance-qq.png');
-    await js(`location.hash='/module/drawing';void 0`);await wait('绘图顶部入口',`document.querySelector('${current} .module-header-actions [data-module-persona]')`);await skipTour();
-    for(const selector of ['#open-comfy','#drawing-open-browser','#open-model-downloads','#open-launcher','[data-module-persona]','[data-module-help]','[data-module-ai-control]'])assert.equal(await js(`document.querySelectorAll('${current} .module-header-actions ${selector}').length`),1,'顶部操作只出现一次：'+selector);
-    assert.equal(await js(`document.querySelector('${current} #connect-comfy')`),null);
-    await screenshot('drawing-header-light.png');
-    await click(current+' #tab-workflows');await wait('绘图工作流页',`document.querySelector('${current} #workflow-file')`);
-    assert.equal(await js(`document.querySelector('${current} #open-comfy').disabled`),false,'工作流页可以启动 ComfyUI');
-    await click(current+' [data-module-persona]');await wait('绘图人设入口',`document.querySelector('[data-life-content][aria-busy="false"]')`);await click('[data-life-close]');
-    await click(current+' [data-module-ai-control]');await wait('绘图 AI 接入',`document.querySelector('${current} #drawing-ai-form')`);await click(current+' [data-ai-close]');
-    await click(current+' [data-module-help]');await wait('绘图使用说明',`document.querySelector('dialog.module-manual[open]')`);await click('[data-module-manual="drawing"] [data-manual-close]');
-    for(const width of [1440,1200]){window.setContentSize(width,1000);await pause(80);assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'),true,'桌面宽度不横向溢出');await screenshot('drawing-header-'+width+'.png');}
-    await js(`document.documentElement.dataset.theme='dark';void 0`);await screenshot('drawing-header-dark.png');
     assert.deepEqual(errors,[]);console.log('INSTANCE_UI_RESULT isolation,drafts,tabs,persona,memory,immersion,variable-form,QQ-paused');
   }finally{window.destroy();await backend.close();}
 }

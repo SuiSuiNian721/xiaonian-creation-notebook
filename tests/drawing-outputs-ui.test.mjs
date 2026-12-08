@@ -46,7 +46,7 @@ async function run() {
     const result = await api(route + `/jobs/${job.id}/refresh`, {}); assert.equal(result.status, 'completed'); assert.ok(result.results.every(item => item.url.startsWith(scope + '/')));
     const raw = result.results.find(item => item.kind === 'data');
     assert.equal(JSON.parse(await (await fetch(backend.url + raw.url + '?download=1')).text()).metrics.url, '/api/modules/drawing/state', '下载原始数据不得由实例代理改写');
-    await js(`(async()=>{document.body.innerHTML='<main style="padding:32px;max-width:1100px;margin:auto"><div id="jobs"></div></main>';window.qaJobs=${JSON.stringify([result])};window.qaRender=(await import('/drawing-job-view.js')).renderDrawingJobs;window.qaActions={view:()=>{},save:()=>{throw new Error('非图片不得保存到角色');},remove:async(button,id)=>{button.disabled=true;const response=await fetch(${JSON.stringify(route)}+'/jobs/'+id+'/hide',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});if(!response.ok)throw new Error('移除记录失败');qaJobs=(await (await fetch(${JSON.stringify(route)}+'/state')).json()).jobs;qaRender(document.querySelector('#jobs'),qaJobs,qaActions);}};Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.qaCopied=text},configurable:true});qaRender(document.querySelector('#jobs'),qaJobs,qaActions);})()`);
+    await js(`(async()=>{document.body.innerHTML='<main style="padding:32px;max-width:1100px;margin:auto"><div id="jobs"></div></main>';window.qaJobs=${JSON.stringify([result])};window.qaRender=(await import('/drawing-job-view.js')).renderDrawingJobs;window.qaActions={view:()=>{},save:()=>{throw new Error('非图片不得保存到角色');}};Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.qaCopied=text},configurable:true});qaRender(document.querySelector('#jobs'),qaJobs,qaActions);})()`);
     assert.equal(await js("document.querySelectorAll('video[controls]').length"), 1); assert.equal(await js("document.querySelectorAll('audio[controls]').length"), 1);
     await wait("document.querySelector('video').readyState>=1 && document.querySelector('audio').readyState>=1");
     assert.equal(await js("document.querySelector('video').videoWidth"), 320); assert.ok(await js("document.querySelector('audio').duration>0"));
@@ -59,12 +59,6 @@ async function run() {
     await js("document.querySelector('[data-result-copy]').click();void 0"); await wait('window.qaCopied'); assert.equal(await js('window.qaCopied'), text);
     await js("window.qaVideo=document.querySelector('video');qaRender(document.querySelector('#jobs'),structuredClone(qaJobs),qaActions);void 0"); assert.equal(await js("qaVideo===document.querySelector('video')"), true, '普通轮询不重建播放器');
     const second = await api('/api/instances', { moduleId: 'drawing' }); assert.equal((await fetch(backend.url + result.results[0].url.replace(scope, '/instances/' + second.instance.id))).status, 404);
-    assert.equal((await fetch(backend.url+'/instances/'+second.instance.id+`/api/modules/drawing/jobs/${job.id}/hide`,{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,404);
-    await js("document.querySelector('[data-job-remove]').click();void 0");await wait("document.querySelector('.drawing-empty')");
-    assert.equal((await api(route+'/state')).jobs.length,0);
-    const videoResult=result.results.find(item=>item.kind==='video');assert.deepEqual(Buffer.from(await (await fetch(backend.url+videoResult.url)).arrayBuffer()),video,'移除视频记录仍保留完整视频文件');
-    await api(route+`/jobs/${job.id}/restore`,{});
-    await js(`(async()=>{qaJobs=(await (await fetch(${JSON.stringify(route)}+'/state')).json()).jobs;qaRender(document.querySelector('#jobs'),qaJobs,qaActions);})()`);await wait("document.querySelector('video')?.readyState>=2");
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true); assert.deepEqual(errors, []);
     const output = process.env.DRAWING_OUTPUTS_UI_OUTPUT;
     if (output) {

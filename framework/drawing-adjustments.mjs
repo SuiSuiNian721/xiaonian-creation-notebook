@@ -31,13 +31,10 @@ function loraPlan(prompt, info) {
   return { available: !reason, choices: names, supportsClip: loader === 'LoraLoader', ...(reason ? { reason } : {}), loader, model: models[0], clip: clips[0] };
 }
 
-function referencePlan(prompt, info, { allowConversion = false } = {}) {
+function referencePlan(prompt, info) {
   const nodes = Object.entries(prompt).filter(([, node]) => node.class_type === 'TextEncodeQwenImage21');
   const images = choices(definitions(info.LoadImage).image).filter(item => typeof item === 'string');
-  // Converting a text-to-image graph is an explicit adjustment, not an input
-  // declared by that workflow. Keep inferred conversions out of its form.
-  if (!nodes.length) return allowConversion ? img2imgPlan(prompt, info, roots(prompt, info, 'VAE')) :
-    { available: false, maxImages: 0, reason: '此工作流没有可追加的图片输入；如需改图，请使用图生图工作流。' };
+  if (!nodes.length) return img2imgPlan(prompt, info, roots(prompt, info, 'VAE'));
   if (nodes.length !== 1 || !info.LoadImage) return { available: false, maxImages: 0, reason: '此工作流没有可直接增加的参考图入口；可使用已有参考图字段或导入图生图工作流。' };
   const [id, node] = nodes[0];
   const samplers = Object.entries(prompt).filter(([, candidate]) => {
@@ -102,7 +99,7 @@ export function applyDrawingAdjustments(prompt, adjustments = {}, info) {
     }
   }
   if (images.length) {
-    const plan = referencePlan(prompt, info, { allowConversion: true });
+    const plan = referencePlan(prompt, info);
     if (!plan.available) throw new WorkbenchError(400, plan.reason);
     if (plan.mode === 'img2img') { if (adjustments.imageSlots !== undefined) throw new WorkbenchError(400, '此工作流仅支持一张主图。'); applyImg2img(next, prompt, adjustments, info, plan, nextId); return next; }
     if (adjustments.imageDenoise !== undefined) throw new WorkbenchError(400, '此工作流由原有采样参数控制重绘幅度。');

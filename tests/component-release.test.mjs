@@ -12,7 +12,6 @@ async function fixture() {
   await put('integrations/airi-minecraft/package.json', JSON.stringify({ type: 'module', version: '0.15.1-test', dependencies: { typescript: '6' } }));
   await put('integrations/airi-minecraft/package-lock.json', '{}');
   await put('integrations/airi-minecraft/source-manifest.json', '{"commit":"minecraft-source"}');
-  await put('integrations/airi-minecraft/skin-application.mjs', 'export const skinProtocol = 1;');
   await put('integrations/airi-minecraft/worker.mjs', "import {readFileSync} from 'node:fs'; if(!process.argv.includes('--self-test')) throw Error('self test required'); for(const path of ['node_modules/typescript/lib/typescript.js','node_modules/minecraft-data/minecraft-data/data/bedrock/item.json']) readFileSync(new URL(path,import.meta.url)); console.log(JSON.stringify({ok:true,isolatedPlanner:true}));");
   await put('integrations/airi-minecraft/upstream/src/main.ts', 'export const upstream = true;');
   await put('integrations/airi-minecraft/node_modules/typescript/lib/typescript.js', 'export const compiler = true;');
@@ -40,7 +39,7 @@ test('发布器生成可提取目录，保留运行时依赖，并以实际内�
     const mc = first.catalog.components['mc-play'];
     const manifest = await extractComponentArchive({ archive: resolve(first.output, mc.file), directory: resolve(root, 'mc-extracted'), descriptor: mc });
     const paths = new Set(manifest.files.map(file => file.path));
-    for (const path of ['worker.mjs', 'skin-application.mjs', 'runtime/node.exe', 'upstream/src/main.ts', 'node_modules/typescript/lib/typescript.js', 'node_modules/minecraft-data/minecraft-data/data/bedrock/item.json']) assert.ok(paths.has(path), path);
+    for (const path of ['worker.mjs', 'runtime/node.exe', 'upstream/src/main.ts', 'node_modules/typescript/lib/typescript.js', 'node_modules/minecraft-data/minecraft-data/data/bedrock/item.json']) assert.ok(paths.has(path), path);
     assert.ok(![...paths].some(path => /\.tgz$|\.map$|\/test\//.test(path)));
     const training = first.catalog.components.training;
     const trainManifest = await extractComponentArchive({ archive: resolve(first.output, training.file), directory: resolve(root, 'training-extracted'), descriptor: training });

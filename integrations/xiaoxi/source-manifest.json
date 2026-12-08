@@ -337,8 +337,8 @@
     {
       "path": "tools/bridge-messages.mjs",
       "sourcePath": "tools/bridge-messages.mjs",
-      "sha256": "6ba7a790eb582d6c9b8cfbc245c30b8934c0277da30c1ab41f835535be46365a",
-      "size": 7233,
+      "sha256": "44fcb6e3df747ad3196079a7138e260e653634a21f9968334063f05f9d0e91ae",
+      "size": 5100,
       "sourceSha256": "376aee08a34d116102b0ba496c4df12220c3d1efa964b432e8e5e1229eb70fc2",
       "sourceSize": 2622,
       "adapted": true
@@ -346,8 +346,8 @@
     {
       "path": "tools/bridge.mjs",
       "sourcePath": "tools/bridge.mjs",
-      "sha256": "0af2c3345d9a3ae86fb220d4a70137a7ae15b8c548abaf8f847c1fa0813ffb83",
-      "size": 8746,
+      "sha256": "19b88968706cf240d36ed7c6be4a7f19757e0be5781a9a2f965ebd152b16ecd7",
+      "size": 7674,
       "sourceSha256": "eee9ef109d973ac660cb8975359dd641e60693aea7a501433d97496236ba9428",
       "sourceSize": 7464,
       "adapted": true
@@ -397,8 +397,8 @@
     {
       "path": "tools/chat-recovery-ui.mjs",
       "sourcePath": "tools/chat-recovery-ui.mjs",
-      "sha256": "85a6e1f543a87bc6199c66f463d2f0fdc2405cb11bbd8ef5efb601ccccda0aec",
-      "size": 13448,
+      "sha256": "3812eabd8367ee9c7b825bab7877115e7d74a473c5b0ab855c37b38ce087ecd0",
+      "size": 11671,
       "sourceSha256": "c3f7378414cdbf7f3eb1b31b841cde54883ea56b810bb65bf6424ba2e420724f",
       "sourceSize": 11757,
       "adapted": true
@@ -415,15 +415,14 @@
     {
       "path": "tools/chat-stream-ui.mjs",
       "sourcePath": "tools/chat-stream-ui.mjs",
-      "sha256": "5a2b58327d1b6180825a3618f48117e20e26617f2b26a3c3b0bfd9eb20ff5376",
-      "size": 4510,
-      "adapted": true
+      "sha256": "67ebb5bc7d4d56acaa59f0e70b194ac6b260d96477017ed75de5d39854a9e7b9",
+      "size": 4263
     },
     {
       "path": "tools/codex-app-server.mjs",
       "sourcePath": "tools/codex-app-server.mjs",
-      "sha256": "dda9c1ccfd61fab3ce9cf8322f2798cf39e996e250cfeb41ec8bb9c4c5b0bb6f",
-      "size": 35190,
+      "sha256": "980eb1d9ccf2474c2e0fd8133d08f1e877b3a8a85e7750d9657b46d66e20af7f",
+      "size": 32120,
       "sourceSha256": "222b0115be7a5cb9c7d65b92677b64b380e79cea6345af99074559c37cdedf8a",
       "sourceSize": 32134,
       "adapted": true
@@ -431,8 +430,8 @@
     {
       "path": "tools/codex-bridge.mjs",
       "sourcePath": "tools/codex-bridge.mjs",
-      "sha256": "5568da1df4f20636a5f968cdb2d38d7b0a43b030699331980147a71960594e73",
-      "size": 49755,
+      "sha256": "3cbc6a383efb9cb4e54a9d192b7e1e0cc5657c0defe9b9cad8c3b9f9cdbab3b4",
+      "size": 49282,
       "sourceSha256": "c07814ffa9c8e3f0886e138d93cf7cd1c064143975f350fd4f4e92a99e91008f",
       "sourceSize": 49153,
       "adapted": true
@@ -534,8 +533,8 @@
     {
       "path": "tools/studio.mjs",
       "sourcePath": "tools/studio.mjs",
-      "sha256": "557ae436367f2891870bb2e318c191f8277779ac081a29b699cfdc33f0d83b4f",
-      "size": 319406,
+      "sha256": "5cd904001a851daa84fc281d35f15ac8d4d62f60e7d001fa48fe628e1d8c2b7f",
+      "size": 315263,
       "sourceSha256": "e70744c283dc6b86ae798a4372b6b2bf752c3b7b182ef1b686e988e7136d313a",
       "sourceSize": 302866,
       "adapted": true
@@ -929,15 +928,8 @@
       "path": "tools/card-tools.mjs",
       "sourcePath": "tools/card-tools.mjs",
       "adapted": true,
-      "sha256": "83d68d6fff2546714e8cef535f9c0b1ed06efa060416e778ee20d37a7f3312e8",
-      "size": 14456
-    },
-    {
-      "path": "tools/model-response.mjs",
-      "sourcePath": "tools/model-response.mjs",
-      "sha256": "4b1c9687867c3ad45ede6c224ebd0d89f2baf48b98c40c5e196e8af715a43f4c",
-      "size": 5370,
-      "adapted": true
+      "sha256": "80261d812b52ad5c1434284a3419fc6661b8825f0542bedfef43bc10705787d6",
+      "size": 14096
     }
   ],
   "excluded": [

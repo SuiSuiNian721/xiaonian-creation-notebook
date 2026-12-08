@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { buildComponentPackages } from './package-components.mjs';
 import { WORKBENCH_VERSION,createWorkbenchBuildConfig,assertBasePackage } from './workbench-package-config.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const output=resolve(root,process.env.AI_FUTURE_PACKAGE_OUTPUT || 'dist-workbench-release');
+const output=resolve(root,process.env.AI_FUTURE_PACKAGE_OUTPUT || 'dist-workbench-logs');
 const outputRelative=relative(root,output);
 if(!outputRelative || outputRelative==='..' || outputRelative.startsWith('..'+sep) || isAbsolute(outputRelative))throw new Error('构建输出必须位于当前工程的独立子目录内。');
 const toolkit=process.env.AI_FUTURE_BUILD_TOOLS || 'F:\\小汐的研究日志';
@@ -43,7 +43,7 @@ function verifySource(path) {
     }
   }
 }
-for(const folder of ['framework','public-workbench','resources/media','resources/voice','resources/companion','integrations/comfy','integrations/moss-voice','integrations/qwen-voice'])verifySource(folder);
+for(const folder of ['framework','public-workbench','resources/media','resources/voice','integrations/comfy','integrations/moss-voice','integrations/qwen-voice'])verifySource(folder);
 for(const path of ['desktop/workbench.cjs','desktop/external-resources.cjs','desktop/path-picker.cjs','desktop/downloads.cjs','desktop/workbench-preload.cjs','desktop/workbench-immersion.cjs','desktop/companion-host.cjs','desktop/companion-life.cjs','desktop/companion-electron.mjs','desktop/companion-preload.cjs','desktop/companion-branding.cjs','desktop/companion-presentation.cjs','desktop/process-stdio.cjs','desktop/process-log-window.cjs','tools/qq-extract.ps1','tools/ComfyUI-ProcessControl.ps1','tools/qa-companion.mjs','tools/qa-drawing-manager.mjs','tools/qa-drawing.mjs','tools/qa-launcher-split.mjs','tools/qa-process-log.mjs','tools/qa-workbench.mjs','tools/qa-card-studio.mjs','tools/workbench-mcp.mjs']) {
   const hash=createHash('sha256').update(readFileSync(resolve(root,path))).digest('hex');
   if(hash!==createHash('sha256').update(readFileSync(resolve(packagedApp,path))).digest('hex'))throw new Error('包内入口与源码不一致：'+path);
@@ -52,7 +52,7 @@ for(const path of ['desktop/workbench.cjs','desktop/external-resources.cjs','des
 const gitValue=args=>{const result=spawnSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true});if(result.status!==0)throw new Error('无法记录源码版本。');return result.stdout.trim();};
 const catalogHash=createHash('sha256').update(readFileSync(catalogPath)).digest('hex');
 if(catalogHash!==createHash('sha256').update(readFileSync(resolve(output,'win-unpacked/resources/component-catalog.json'))).digest('hex'))throw new Error('包内组件发布目录与构建输入不一致。');
-const buildRecord={at:new Date().toISOString(),productName:'小念的创作笔记',workbenchVersion,electronVersion,sourceCommit:gitValue(['rev-parse','HEAD']),sourceBranch:gitValue(['branch','--show-current']),sourceDirty:!!gitValue(['status','--porcelain']),sourceFiles,artifacts,modules:9,bundledIntegrations:[{id:'xiaoxi',version:'0.1.29'},{id:'minecraft-pixel-skin',version:'0.2.1',eyeTemplates:{eye_A:'1.0.0',eye_B:'1.0.0'}}],optionalComponents:componentCatalog.components,componentCatalogSha256:catalogHash,externalModelsBundled:false,bundledCharacterModels:[{id:'ds-whale',license:'CC BY-NC-SA 4.0'}]};
+const buildRecord={at:new Date().toISOString(),productName:'AI未来 工作台',workbenchVersion,electronVersion,sourceCommit:gitValue(['rev-parse','HEAD']),sourceBranch:gitValue(['branch','--show-current']),sourceDirty:!!gitValue(['status','--porcelain']),sourceFiles,artifacts,modules:9,bundledIntegrations:[{id:'xiaoxi',version:'0.1.29'},{id:'minecraft-pixel-skin',version:'0.2.1',eyeTemplates:{eye_A:'1.0.0',eye_B:'1.0.0'}}],optionalComponents:componentCatalog.components,componentCatalogSha256:catalogHash,externalModelsBundled:false};
 writeFileSync(resolve(output,'build-record.json'),JSON.stringify(buildRecord,null,2),'utf8');
 writeFileSync(resolve(packagedApp,'build-record.json'),JSON.stringify(buildRecord,null,2),'utf8');
 const packageFiles=await assertBasePackage({directory:resolve(output,'win-unpacked')});

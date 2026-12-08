@@ -36,7 +36,7 @@ test('基础发布配置只嵌入固定组件目录并排除重组件', async ()
   const config = await import('../tools/workbench-package-config.mjs').catch(() => ({}));
   assert.equal(typeof config.createWorkbenchBuildConfig, 'function');
   const result = config.createWorkbenchBuildConfig({ root, output: resolve(root, 'dist-test'), electronDist: 'electron', electronVersion: '40.0.0', catalogPath: resolve(root, 'artifacts/optional-components/catalog.json') });
-  assert.equal(result.extraMetadata.version, '1.0.0');
+  assert.equal(result.extraMetadata.version, '0.11.0');
   assert.equal(result.extraMetadata.main, 'desktop/workbench.cjs');
   assert.deepEqual(result.extraResources.map(entry => entry.to).sort(), ['character-life-sources.md', 'component-catalog.json']);
   assert.ok(!result.files.some(pattern => !pattern.startsWith('!') && /integrations\/(?:airi-minecraft|next-trainer)/.test(pattern)));

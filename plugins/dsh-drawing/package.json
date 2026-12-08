@@ -1,0 +1,12 @@
+{
+  "name": "@ai-future/dsh-drawing",
+  "version": "0.2.0",
+  "description": "AI-未来工作台绘图模块：由 DSH 加载的 ComfyUI MCP 插件",
+  "type": "module",
+  "main": "./lib/host.mjs",
+  "exports": {".": "./lib/host.mjs", "./package.json": "./package.json", "./cordis.patch.yml": "./cordis.patch.yml"},
+  "files": ["lib", "integrations", "tools/ComfyUI-ProcessControl.ps1", "cordis.patch.yml", "README.md"],
+  "engines": {"node": ">=24.13"},
+  "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
+  "peerDependencies": {"@deepseek-ai/dsh-mcp-client": "0.2.2-rc.1", "@deepseek-ai/schemastery": "*"}
+}

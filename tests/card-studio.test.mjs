@@ -85,8 +85,7 @@ test('Codex 启停会持久保存，重新启动仍可用，未登录时启用�
 test('资源快照只包含发布清单中的代码和默认资源，并记录原始 SHA256', async () => {
   const manifest = JSON.parse(await readFile(join(resources, 'source-manifest.json'), 'utf8'));
   assert.equal(manifest.source.version, '0.1.29');
-  assert.equal(manifest.files.length, 116);
-  assert.ok(manifest.files.some(file => file.path === 'tools/model-response.mjs'));
+  assert.equal(manifest.files.length, 115);
   for (const file of manifest.files) {
     assert.ok(!/^(cards|work|imports|dist|presets|worldbooks|node_modules|release)\//.test(file.path));
     const bytes = await readFile(join(resources, file.path));

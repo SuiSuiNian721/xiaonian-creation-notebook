@@ -41,7 +41,7 @@ async function fixture(t) {
     res.statusCode = 404; res.end('{}');
   });
   await new Promise(done => upstream.listen(0, '127.0.0.1', done));
-  let app = await createWorkbench({ dataDir: join(directory, 'data'), drawingOptions: { installationDirectory:directory, WebSocketImpl: null } });
+  let app = await createWorkbench({ dataDir: join(directory, 'data'), drawingOptions: { WebSocketImpl: null } });
   const api = async (suffix, body, method = body === undefined ? 'GET' : 'POST') => {
     const response = await fetch(app.url + suffix, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
     assert.ok(response.ok, await response.clone().text()); return response.json();

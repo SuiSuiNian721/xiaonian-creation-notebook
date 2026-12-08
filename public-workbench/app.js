@@ -7,7 +7,6 @@ import {mountModuleHelp,closeModuleHelp} from './module-help.js';
 import {createInstanceViews} from './instances-ui.js';
 import {moduleFamilyId,moduleVariants,workspaceModules} from './module-families.js';
 import {installSearchableSelects} from './searchable-select.js';
-import {avatarMarkup} from './user-settings.js';
 
 installSearchableSelects(document);
 
@@ -18,7 +17,6 @@ const root = document.querySelector('#page-content');
 const cardsRoot = document.querySelector('#cards-content');
 let cardsMounted = false;
 let state;
-let userProfile={};
 let pageController;
 let renderGeneration = 0;
 let refreshGeneration = 0;
@@ -92,12 +90,6 @@ async function navigateModule(id,target=null){
 }
 function chrome() {
   if (!state) return;
-  const userName=userProfile.displayName?.trim()||'请输入用户名';
-  document.querySelector('#sidebar-user-name').textContent=userName;
-  document.querySelector('#sidebar-user-name').title=userName;
-  document.querySelector('#sidebar-user-avatar').innerHTML=userProfile.avatar?avatarMarkup(userProfile.avatar):'';
-  document.querySelector('#sidebar-user-avatar').classList.toggle('is-empty',!userProfile.avatar);
-  document.querySelector('.brand').setAttribute('aria-label',`${userName}，打开用户设置`);
   document.querySelector('#app-shell').setAttribute('aria-busy','false');
   document.querySelector('#connection-dot').className = 'dot connected';
   document.querySelector('#connection-label').textContent = '工作台服务正常';
@@ -111,7 +103,7 @@ function chrome() {
   const m = workspaceModules(state.modules).find(m => currentRoute === `module/${m.id}`);
   document.querySelector('.character-switch').hidden = true;
   document.querySelector('#route-title').textContent = m?.name || titles[currentRoute] || '工作台';
-  document.title = `${m?.name || titles[currentRoute] || '工作台'} · 小念的创作笔记`;
+  document.title = `${m?.name || titles[currentRoute] || '工作台'} · AI-未来`;
   if (!themePending) applyTheme(state.preferences.theme);
   renderDrawer();
 }
@@ -121,12 +113,10 @@ function renderDrawer() {
 }
 async function refresh() {
   const generation = ++refreshGeneration;
-  const [next,identity] = await Promise.all([api('/api/state'),api('/api/user-profile')]);
+  const next = await api('/api/state');
   if (generation !== refreshGeneration) return;
-  state = next; userProfile=identity.profile; document.querySelector('#service-error').hidden = true; chrome();
+  state = next; document.querySelector('#service-error').hidden = true; chrome();
 }
-window.addEventListener('workbench:user-profile-changed',event=>{userProfile=event.detail;chrome();void refresh().catch(error=>notify(error.message,true));});
-document.querySelector('.brand').addEventListener('click',event=>{event.preventDefault();ui.settingsTab='user';navigate('settings');});
 async function selectCharacter(id) {
   await api('/api/characters/select', {method:'POST',body:{id:id || null}}); await refresh(); await render();
 }

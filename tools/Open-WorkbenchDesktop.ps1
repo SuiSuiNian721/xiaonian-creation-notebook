@@ -13,6 +13,6 @@ try {
     $message = $_.Exception.Message
     $message | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'startup-error.log') -Encoding utf8
     Add-Type -AssemblyName PresentationFramework
-    [System.Windows.MessageBox]::Show($message, '无法打开小念的创作笔记') | Out-Null
+    [System.Windows.MessageBox]::Show($message, '无法打开 AI-未来工作台') | Out-Null
     exit 1
 }

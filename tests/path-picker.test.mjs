@@ -24,8 +24,6 @@ test('模型文件与绘图／训练输出使用真实字段选择，选择本�
     assert.equal((await f.choose({...body,currentPath:f.folder})).path,f.folder);assert.equal(f.calls.at(-1).allowCreate,true);
   }
   assert.deepEqual(f.app.context.store.module('training').config,before);assert.equal((await f.app.context.ensureTraining()).runtime.child,undefined);
-  assert.equal((await f.choose({moduleId:'drawing',target:'drawing-output',field:'outputPath',kind:'directory',currentPath:f.folder})).path,f.folder);
-  assert.equal(f.calls.at(-1).allowCreate,true);
 });
 test('取消不返回新路径，错误字段和目录／文件类型在弹窗前后校验',async t=>{
   const f=await fixture(t),request={moduleId:'training',target:'training',trainingType:'moss-image-lora',field:'pretrained_model_name_or_path',kind:'file',currentPath:''};

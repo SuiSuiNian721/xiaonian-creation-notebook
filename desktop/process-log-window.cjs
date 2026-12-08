@@ -32,7 +32,7 @@ class ProcessLogWindows {
     if (taskId) url.searchParams.set('task', taskId);
     const window = new this.BrowserWindow({
       width:1100, height:720, minWidth:520, minHeight:360, show:false,
-      title:'ComfyUI 日志', icon:require('node:path').join(__dirname,'../public-workbench/app.ico'), backgroundColor:'#0c0c10', autoHideMenuBar:true,
+      title:'ComfyUI 日志', backgroundColor:'#0c0c10', autoHideMenuBar:true,
       webPreferences:{contextIsolation:true, nodeIntegration:false, sandbox:true, backgroundThrottling:false},
     });
     this.windows.set(key, window);

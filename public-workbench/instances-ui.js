@@ -94,8 +94,7 @@ export function createInstanceViews({container,api,baseContext,getModules,loadMo
     if(panel.controller.signal.aborted||definition?.usesCharacterContext===false||panel.body.querySelector('[data-module-persona]'))return;
     const heading=panel.body.querySelector('.module-heading');if(!heading)return;
     const button=document.createElement('button');button.type='button';button.className='button small';button.dataset.modulePersona='';button.innerHTML=icon('person')+'人设与记忆';
-    const actions=heading.querySelector('.module-header-actions');
-    if(actions)actions.prepend(button);else heading.insertBefore(button,heading.querySelector('.remove-control'));
+    heading.insertBefore(button,heading.querySelector('.remove-control'));
     button.addEventListener('click',()=>openCharacterLife(panel.ctx,{trigger:button}),{signal:panel.controller.signal});
   }
   async function activate(id,{version=++generation}={}){

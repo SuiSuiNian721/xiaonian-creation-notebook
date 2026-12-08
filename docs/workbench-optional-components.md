@@ -26,7 +26,7 @@
 node tools/package-components.mjs
 node tools/verify-component-release.mjs
 $env:AI_FUTURE_COMPONENT_CATALOG = (Resolve-Path -LiteralPath 'artifacts\optional-components\catalog.json').Path
-$env:AI_FUTURE_PACKAGE_OUTPUT = 'dist-workbench-release'
+$env:AI_FUTURE_PACKAGE_OUTPUT = 'dist-workbench-thin'
 node tools/package-workbench.mjs
 ```
 

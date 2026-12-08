@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { drawingControls, applyDrawingAdjustments } from '../framework/drawing-adjustments.mjs';
-import { img2imgPlan } from '../framework/drawing-img2img.mjs';
 
 const schema={
   UNETLoader:{output:['MODEL']},VAELoader:{output:['VAE']},CLIPTextEncode:{output:['CONDITIONING']},
@@ -19,17 +18,11 @@ const graph=()=>({model:{class_type:'UNETLoader',inputs:{}},vae:{class_type:'VAE
   sample:{class_type:'KSampler',inputs:{positive:['text',0],negative:['text',0],model:['model',0],latent_image:['latent',0],seed:42,denoise:1}},
   decode:{class_type:'VAEDecode',inputs:{samples:['sample',0],vae:['vae',0]}}});
 
-test('MOSS 可转为图生图，但原工作流参数不显示不存在的图片输入',()=>{
-  const controls=img2imgPlan(graph(),schema,[['vae',0]]);
+test('MOSS 纯文生图提供可选原图；空图列表仍可上传，已有图生图不会再改接',()=>{
+  const controls=drawingControls(graph(),schema).reference;
   assert.equal(controls.available,true);assert.equal(controls.mode,'img2img');assert.equal(controls.maxImages,1);assert.equal(controls.denoiseKey,'sample:denoise');
   assert.ok(controls.sizeKeys.includes('size:自定义宽'));
-  for(const type of ['EmptyLatentImage','EmptySD3LatentImage','EmptyFlux2LatentImage']){
-    const prompt=graph();prompt.latent.class_type=type;
-    const reference=drawingControls(prompt,schema).reference;
-    assert.equal(reference.available,false,`${type} 不是图片输入节点`);
-    assert.equal(reference.maxImages,0);
-  }
-  assert.equal(img2imgPlan(graph(),{...schema,LoadImage:{...schema.LoadImage,input:{required:{image:[[]]}}}},[['vae',0]]).available,true);
+  assert.equal(drawingControls(graph(),{...schema,LoadImage:{...schema.LoadImage,input:{required:{image:[[]]}}}}).reference.available,true);
   const existing=graph();existing.photo={class_type:'LoadImage',inputs:{image:'photo.png'}};existing.encode={class_type:'VAEEncodeTiled',inputs:{pixels:['photo',0],vae:['vae',0]}};existing.sample.inputs.latent_image=['encode',0];
   assert.equal(drawingControls(existing,schema).reference.available,false);
 });

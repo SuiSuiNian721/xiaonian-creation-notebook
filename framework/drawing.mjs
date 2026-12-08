@@ -11,7 +11,6 @@ import { inspectPreviewModels } from './drawing-preview-models.mjs';
 import { comboChoices } from './drawing-schema.mjs';
 import { archiveDrawingResult, drawingOutputs, drawingOutputSource, drawingResultId } from './drawing-results.mjs';
 import { insideDirectory } from './drawing-files.mjs';
-import {drawingPreferences,saveDrawingPreferences,drawingJobOutputDirectory} from './drawing-preferences.mjs';
 
 const ACTIVE = new Set(['submitting', 'queued', 'running', 'unknown']);
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
@@ -49,23 +48,10 @@ function upstreamMessage(value) {
   return parts.filter(Boolean).join('\n').slice(0, 4000) || 'ComfyUI 拒绝了请求，请检查工作流与模型。';
 }
 
-function isWorkflowExport(document) {
-  if (!document || typeof document !== 'object' || Array.isArray(document)) return false;
-  if (Array.isArray(document.nodes)) return document.nodes.length > 0 && document.nodes.length <= 2000 &&
-    document.nodes.every(node => node && typeof node.type === 'string' && ['number', 'string'].includes(typeof node.id));
-  const prompt = document.prompt || document;
-  if (!prompt || typeof prompt !== 'object' || Array.isArray(prompt)) return false;
-  const nodes = Object.values(prompt);
-  return nodes.length > 0 && nodes.length <= 2000 && nodes.every(node => node && typeof node.class_type === 'string' &&
-    node.inputs && typeof node.inputs === 'object' && !Array.isArray(node.inputs));
-}
-
 export class ComfyDrawing {
-  constructor({ store, dataDir, fetchImpl = fetch, WebSocketImpl = WebSocket, runtimeOptions = {}, coordination, installationDirectory, downloadsDirectory = join(homedir(), 'Downloads') }) {
+  constructor({ store, dataDir, fetchImpl = fetch, WebSocketImpl = WebSocket, runtimeOptions = {}, coordination }) {
     this.store = store; this.db = store.db; this.directory = join(dataDir, 'drawing'); this.fetch = fetchImpl;
     this.coordination=coordination;
-    this.installationDirectory=installationDirectory;
-    this.downloadsDirectory=downloadsDirectory;
     this.connection = null; this.schema = {}; this.sockets = new Map(); this.requests = new Set(); this.catalog = new Map(); this.syncing = new Map(); this.closed = false;
     this.WebSocket = WebSocketImpl;
     this.runtime = new DrawingRuntime({ store, directory: this.directory, ...runtimeOptions }); this.conversions = new Set();
@@ -76,15 +62,12 @@ export class ComfyDrawing {
     this.clientId = store.getSetting('drawing.clientId') || randomUUID(); store.setSetting('drawing.clientId', this.clientId);
     this.db.exec(`CREATE TABLE IF NOT EXISTS drawing_workflows(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS drawing_jobs(id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS drawing_hidden_jobs(job_id TEXT PRIMARY KEY, hidden_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS drawing_images(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS drawing_results(id TEXT PRIMARY KEY, data TEXT NOT NULL);`);
     this.previews = new DrawingPreviews({ lookup: (url, promptId) => this.rows('drawing_jobs').find(job => job.serviceUrl === url && job.promptId === promptId && job.previewMethod !== 'none') });
     this.timer = setInterval(() => { if (this.currentConnection()) { this.watch(this.connection.url); void this.refreshActive().catch(() => {}); } }, 1600); this.timer.unref();
   }
   config() { return this.store.module('drawing').config; }
-  preferences() { return drawingPreferences(this.store,this.installationDirectory); }
-  savePreferences(value) { return saveDrawingPreferences(this.store,value,this.installationDirectory); }
   event(kind, message, characterId = null, level = 'info') { this.store.event({ moduleId: 'drawing', characterId, kind: `drawing.${kind}`, message, level }); }
   rows(table) { return this.db.prepare(`SELECT data FROM ${table} ORDER BY rowid DESC`).all().map(row => JSON.parse(row.data)); }
   row(table, id) { const row = this.db.prepare(`SELECT data FROM ${table} WHERE id=?`).get(id); return row ? JSON.parse(row.data) : null; }
@@ -116,18 +99,11 @@ export class ComfyDrawing {
     const models = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ? await inspectPreviewModels(this.config().comfyPath) : { status: 'unverified', decoders: [], scope: 'remote', detail: '远程服务的预览解码器尚未核实。' };
     return { perPrompt: this.currentConnection() ? this.taskPreviewSupported() : null, models };
   }
-  jobs() { return this.db.prepare('SELECT jobs.data FROM drawing_jobs AS jobs LEFT JOIN drawing_hidden_jobs AS hidden ON hidden.job_id=jobs.id WHERE hidden.job_id IS NULL ORDER BY jobs.rowid DESC LIMIT 100').all().map(row => this.publicJob(JSON.parse(row.data))); }
-  setJobHidden(id, hidden) {
-    const job=this.job(id);
-    if(hidden&&!['completed','failed','cancelled'].includes(job.status))throw new WorkbenchError(409,'任务尚未结束，请先取消或核实状态后再移除记录。');
-    if(hidden)this.db.prepare('INSERT INTO drawing_hidden_jobs(job_id,hidden_at) VALUES(?,?) ON CONFLICT(job_id) DO NOTHING').run(job.id,new Date().toISOString());
-    else this.db.prepare('DELETE FROM drawing_hidden_jobs WHERE job_id=?').run(job.id);
-    return {id:job.id,hidden};
-  }
+  jobs() { return this.rows('drawing_jobs').slice(0,100).map(job => this.publicJob(job)); }
   workflows() { return this.rows('drawing_workflows').map(({ id, name, createdAt, nodeCount }) => ({ id, name, createdAt, nodeCount })); }
   connectionKey() { const config = this.config(); return JSON.stringify([config.serviceUrl?.replace(/\/$/, ''), config.comfyPath]); }
   currentConnection() { return Boolean(this.connection && this.connection.key === this.connectionKey()); }
-  state() { return { connection: this.connection ? { ...this.connection, connected: this.currentConnection() } : { connected: false }, preferences:this.preferences(), defaultPreviewMethod: this.runtime.settings().previewMethod, workflows: this.workflows(), jobs: this.jobs() }; }
+  state() { return { connection: this.connection ? { ...this.connection, connected: this.currentConnection() } : { connected: false }, defaultPreviewMethod: this.runtime.settings().previewMethod, workflows: this.workflows(), jobs: this.jobs() }; }
   async request(base, path, { method = 'GET', body, binary = false, form, timeout = 12000 } = {}) {
     if (this.closed) throw new WorkbenchError(503, '绘图服务已关闭。');
     const controller = new AbortController(); this.requests.add(controller);
@@ -293,29 +269,17 @@ export class ComfyDrawing {
     return {comfyPath,serviceUrl:config.serviceUrl||'http://127.0.0.1:8188',outputPath:config.outputPath||join(comfyPath,'output'),workflowPath:config.workflowPath||join(comfyPath,'user/default/workflows')};
   }
   async scan() {
-    const config = this.config();
+    this.catalog.clear(); const config = this.config();
     const directories = [config.workflowPath, config.comfyPath && join(config.comfyPath, 'user/default/workflows')].filter(Boolean);
-    const roots = new Map(directories.map(directory => [resolve(directory), false]));
-    if (this.downloadsDirectory && !roots.has(resolve(this.downloadsDirectory))) roots.set(resolve(this.downloadsDirectory), true);
-    const result = [], scanned = [], catalog = new Map();
-    for (const [directory, downloads] of roots) {
+    const result = [];
+    for (const directory of new Set(directories)) {
       const root = await localPath(directory); let names;
       try { names = await readdir(root, { withFileTypes: true }); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-      scanned.push(root);
-      for (const entry of names.filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.json'))) {
-        const file = join(root, entry.name); let stat;
-        try {
-          stat = await lstat(file);
-          if (!stat.isFile()) continue;
-          if (downloads && (stat.size > 2 * 1024 * 1024 || !isWorkflowExport(JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''))))) continue;
-        } catch (error) { if (error instanceof SyntaxError || ['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) continue; throw error; }
-        const key = createHash('sha256').update(file).digest('hex'); catalog.set(key, file);
-        result.push({ key, name: entry.name, directory: root, modifiedAt: stat.mtimeMs });
+      for (const entry of names.filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.json')).slice(0,300)) {
+        const file = join(root, entry.name); const key = createHash('sha256').update(file).digest('hex'); this.catalog.set(key, file); result.push({ key, name: entry.name });
       }
     }
-    result.sort((a, b) => b.modifiedAt - a.modifiedAt || a.name.localeCompare(b.name));
-    this.catalog = catalog;
-    return { files: result, directories: scanned };
+    return { files: result };
   }
   async workflowFile(key) {
     const file = this.catalog.get(key); if (!file) throw new WorkbenchError(409, '请重新扫描并选择工作流。');
@@ -441,7 +405,7 @@ export class ComfyDrawing {
       .map(field => ({ key: field.key, label: field.presentation?.label || '种子', value: field.value }));
     const character = value.characterId ? this.store.requireCharacter(value.characterId) : null;
     const job = { id: randomUUID(), requestId: value.requestId, requestFingerprint, promptId: value.requestId, clientId: this.clientId, workflowId: workflow.id, workflowName: workflow.name,
-      serviceUrl: url, outputPath: this.preferences().outputPath, outputLayout:'task', characterId: character?.id || null, characterName: character?.name || '', prompt, seeds, previewMethod, ...(previewNotice ? { previewNotice } : {}), status: 'submitting', progress: null, images: [], results: [], createdAt: new Date().toISOString() };
+      serviceUrl: url, outputPath: this.config().outputPath, characterId: character?.id || null, characterName: character?.name || '', prompt, seeds, previewMethod, ...(previewNotice ? { previewNotice } : {}), status: 'submitting', progress: null, images: [], results: [], createdAt: new Date().toISOString() };
     this.db.prepare('INSERT INTO drawing_jobs VALUES(?,?,?)').run(job.id, job.requestId, JSON.stringify(job));
     try {
       const response = await this.request(url, '/prompt', { method: 'POST', body: { prompt, client_id: this.clientId, prompt_id: job.promptId, extra_data: { ...(this.taskPreviewSupported() ? { preview_method: previewMethod } : {}), extra_pnginfo: { workflow: { ...workflow.document, extra: { ...workflow.document.extra, workbench: { jobId: job.id, characterId: job.characterId } } } } } } });
@@ -525,7 +489,7 @@ export class ComfyDrawing {
     let archiveError = '';
     if (job.outputPath) {
       try {
-        const output = await localPath(drawingJobOutputDirectory(job)); await mkdir(output, { recursive: true });
+        const output = await localPath(join(job.outputPath, 'AI未来工作台', job.id)); await mkdir(output, { recursive: true });
         archived = await insideDirectory(output, filename); await copyFile(target, archived);
       } catch(error) { archived='';archiveError=`作品目录复制失败：${error.code||error.message}`; }
     }

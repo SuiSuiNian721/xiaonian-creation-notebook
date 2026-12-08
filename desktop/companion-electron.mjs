@@ -13,7 +13,7 @@ export const app=new Proxy(real.app,{get(target,key){
   const host=context();
   if(key==='isPackaged')return true;
   if(key==='getVersion')return ()=>host.install.version;
-  if(key==='getName')return ()=>'小念的创作笔记';
+  if(key==='getName')return ()=>'AI-未来';
   if(key==='getAppPath')return ()=>host.install.archive;
   if(key==='getPath')return name=>['userData','sessionData','logs','cache'].includes(name)?join(host.dataDir,name==='userData'?'native':name):target.getPath(name);
   if(key==='setPath')return ()=>{};

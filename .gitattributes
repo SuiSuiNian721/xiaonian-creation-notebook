@@ -6,4 +6,3 @@ integrations/airi-minecraft/** -text whitespace=cr-at-eol
 integrations/airi-minecraft/LICENSE.Node whitespace=cr-at-eol,-blank-at-eof,-space-before-tab
 integrations/minecraft-pixel-skin/** -text whitespace=cr-at-eol
 integrations/next-trainer/** -text whitespace=cr-at-eol
-resources/companion/** -text whitespace=cr-at-eol,-blank-at-eof

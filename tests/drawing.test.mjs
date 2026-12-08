@@ -36,78 +36,12 @@ async function fixture(t, options = {}){
     else{res.statusCode=404;res.end('{}');}
   });
   await new Promise(resolveListen=>upstream.listen(0,'127.0.0.1',resolveListen));const serviceUrl=`http://127.0.0.1:${upstream.address().port}`;
-  let app=await createWorkbench({dataDir:join(directory,'data'),drawingOptions:{installationDirectory:directory,downloadsDirectory:join(directory,'downloads'),WebSocketImpl:options.WebSocketImpl || null},aiOptions:options.aiOptions});
+  let app=await createWorkbench({dataDir:join(directory,'data'),drawingOptions:{WebSocketImpl:options.WebSocketImpl || null}});
   const api=async(path,value,method=value===undefined?'GET':'POST')=>{const response=await fetch(app.url+path,{method,...(value===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(value)})});return {status:response.status,...await response.json()};};
   t.after(async()=>{await app.close();upstream.closeAllConnections();await new Promise(resolveClose=>upstream.close(resolveClose));assert.ok(resolve(directory).startsWith(resolve(tmpdir())+sep));await rm(directory,{recursive:true,force:true});});
   return {api,directory,received,histories,pending,running,flags,async restart(){await app.close();app=await createWorkbench({dataDir:join(directory,'data'),drawingOptions:{WebSocketImpl:null}});},async setup(){await api('/api/modules/drawing/enable',{});await api('/api/modules/drawing/config',{values:{serviceUrl,outputPath:join(directory,'output')}},'PUT');await api('/api/modules/drawing/connect',{});return api('/api/modules/drawing/workflows/import',{name:'测试工作流',document:graph});},base:()=>app.url};
 }
 const path='/api/modules/drawing';
-
-test('重新扫描发现下载目录的新导出，只收录 ComfyUI JSON，导入读取最新文件且不生成',async t=>{
-  const f=await fixture(t);await f.setup();
-  const workflows=join(f.directory,'workflows'),downloads=join(f.directory,'downloads');
-  await mkdir(workflows);await mkdir(downloads);
-  await writeFile(join(workflows,'已有工作流.json'),JSON.stringify(graph));
-  await writeFile(join(downloads,'无关设置.json'),JSON.stringify({theme:'dark'}));
-  await writeFile(join(downloads,'无效节点.json'),JSON.stringify({nodes:[{name:'not a workflow'}]}));
-  await writeFile(join(downloads,'损坏.json'),'{');
-  await f.api(path+'/config',{values:{workflowPath:workflows}},'PUT');
-  const first=await f.api(path+'/workflows/scan',{});assert.deepEqual(first.files.map(file=>file.name),['已有工作流.json']);
-  const exported=join(downloads,'小璃_MOSS_.json');await writeFile(exported,JSON.stringify(graph));
-  const second=await f.api(path+'/workflows/scan',{}),found=second.files.find(file=>file.name==='小璃_MOSS_.json');
-  assert.ok(found,'再次扫描必须找到刚导出到下载目录的工作流');
-  assert.equal(found.directory,downloads);assert.equal(second.files.length,2);
-  assert.ok(second.directories.includes(downloads));
-  const updated=structuredClone(graph);updated['2'].inputs.filename_prefix='updated';await writeFile(exported,JSON.stringify(updated));
-  const imported=await f.api(path+'/workflows/open',{key:found.key});assert.deepEqual(imported.prompt,updated);
-  assert.equal(f.received.some(call=>call.path==='/prompt'),false);
-});
-
-test('移除已结束作品记录可持久化与撤销，保留图片和任务幂等标识，禁止移除活动任务',async t=>{
-  const f=await fixture(t),workflow=await f.setup();
-  const request={workflowId:workflow.id,requestId:randomUUID(),values:{}};
-  const job=await f.api(path+'/jobs',request);
-  assert.equal((await f.api(path+`/jobs/${job.id}/hide`,{})).status,409);
-  assert.equal((await f.api(path+'/state')).jobs.length,1);
-  f.histories[job.promptId]={status:{completed:true,status_str:'success'},outputs:{'2':{images:[{filename:'kept.png',type:'output'}]}}};
-  const complete=await f.api(path+`/jobs/${job.id}/refresh`,{});
-  assert.equal(complete.status,'completed');const image=complete.images[0];
-  const hidden=await f.api(path+`/jobs/${job.id}/hide`,{});assert.equal(hidden.status,200);assert.equal(hidden.hidden,true);
-  assert.equal((await f.api(path+'/state')).jobs.length,0);
-  assert.deepEqual(await readFile(image.archived),png);
-  assert.deepEqual(Buffer.from(await (await fetch(f.base()+image.url)).arrayBuffer()),png);
-  assert.equal((await f.api(path+'/jobs',request)).id,job.id,'移除列表记录不允许同一请求重复生成');
-  await f.restart();assert.equal((await f.api(path+'/state')).jobs.length,0,'重启后仍不显示已移除记录');
-  assert.equal((await f.api(path+`/jobs/${job.id}/restore`,{})).hidden,false);
-  assert.equal((await f.api(path+'/state')).jobs[0].id,job.id);
-  assert.deepEqual(await readFile(image.archived),png);
-  assert.equal((await f.api(path+`/jobs/${randomUUID()}/hide`,{})).status,404);
-  await f.api(path+`/jobs/${job.id}/hide`,{});
-  const migrated=await f.api('/api/instances/migrate-legacy',{}),instance=migrated.instances.find(item=>item.moduleId==='drawing');
-  await f.api(`/api/instances/${instance.id}/start`,{});
-  const scope='/instances/'+instance.id+path;
-  assert.equal((await f.api(scope+'/state')).jobs.length,0,'迁移实例时保留已移除状态');
-  await f.api(scope+`/jobs/${job.id}/restore`,{});assert.equal((await f.api(scope+'/state')).jobs[0].id,job.id);
-  const other=await f.api('/api/instances',{moduleId:'drawing'});
-  assert.equal((await f.api('/instances/'+other.instance.id+path+`/jobs/${job.id}/hide`,{})).status,404,'不能移除其他实例的记录');
-});
-
-test('从零编写工作流传入底模 LoRA 和实际节点，候选采用前不执行',async t=>{
-  const calls=[];
-  const f=await fixture(t,{aiOptions:{fetchImpl:async(_url,request)=>{calls.push(JSON.parse(request.body));return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({explanation:'已编写',workflow:graph})}}]}));}}});
-  const original=await f.setup();
-  await f.api('/api/ai/config',{provider:'openai',enabled:true,baseUrl:'http://127.0.0.1:1234/v1',model:'fixture'},'PUT');
-  const result=await f.api(path+'/assistant',{workflowId:null,baseModel:'指定底模.safetensors',loras:'人物.safetensors:0.8',instruction:'二次元角色绘图'});
-  assert.equal(result.status,200);assert.deepEqual(result.workflow,graph);
-  const context=JSON.parse(calls[0].messages.at(-1).content);
-  assert.equal(context.currentWorkflow,null);assert.equal(context.baseModel,'指定底模.safetensors');assert.equal(context.loras,'人物.safetensors:0.8');assert.deepEqual(context.nodes.EmptyImage,info.EmptyImage);
-  assert.equal((await f.api(path+'/workflows')).workflows.length,1);assert.equal(f.received.some(call=>call.path==='/prompt'),false);
-  assert.equal((await f.api(path+'/workflows/inspect',{document:result.workflow})).valid,true);
-  const adopted=await f.api(path+'/workflows/import',{name:'从零生成',document:result.workflow});assert.equal(adopted.status,200);
-  const saved=await f.api(path+'/workflows/'+adopted.id);assert.ok(saved.fields.some(field=>field.input==='width'));assert.ok(saved.fields.some(field=>field.input==='height'));
-  await f.api(path+'/assistant',{workflowId:original.id,instruction:'调整尺寸'});assert.deepEqual(JSON.parse(calls[1].messages.at(-1).content).currentWorkflow,graph);
-  assert.equal((await f.api(path+'/assistant',{instruction:'改图',baseModel:123})).status,400);
-});
 
 test('输入图片预览仅访问当前服务列出的图片，保留子目录且拒绝任意路径',async t=>{
   const f=await fixture(t,{schema:{LoadImage:{input:{required:{image:[['old.png','folder/photo.png','../private.png']]}}}}});await f.setup();
@@ -119,7 +53,7 @@ test('输入图片预览仅访问当前服务列出的图片，保留子目录�
   assert.equal(f.received.filter(call=>call.path.startsWith('/view?')).length,1);
 });
 
-test('显式图片调整仍可转为图生图，参数面板不将转换能力当成原有图片输入',async t=>{
+test('图片上传后进入图生图提交，重试沿用图片和幅度，移除图片恢复原始图',async t=>{
   const schema={Model:{output:['MODEL'],input:{required:{}}},VAE:{output:['VAE'],input:{required:{}}},Condition:{output:['CONDITIONING'],input:{required:{text:['STRING']}}},
     EmptyLatentImage:{output:['LATENT'],input:{required:{width:['INT'],height:['INT'],batch_size:['INT']}}},
     KSampler:{output:['LATENT'],input:{required:{model:['MODEL'],positive:['CONDITIONING'],negative:['CONDITIONING'],latent_image:['LATENT'],seed:['INT'],denoise:['FLOAT',{min:0,max:1}]}}},
@@ -130,7 +64,7 @@ test('显式图片调整仍可转为图生图，参数面板不将转换能力�
   };
   const f=await fixture(t,{schema});await f.setup();
   const document={m:{class_type:'Model',inputs:{}},v:{class_type:'VAE',inputs:{}},text:{class_type:'Condition',inputs:{text:'a cup'}},size:{class_type:'EmptyLatentImage',inputs:{width:64,height:64,batch_size:1}},sample:{class_type:'KSampler',inputs:{model:['m',0],positive:['text',0],negative:['text',0],latent_image:['size',0],seed:42,denoise:1}},decode:{class_type:'VAEDecode',inputs:{samples:['sample',0],vae:['v',0]}},save:{class_type:'SaveImage',inputs:{images:['decode',0],filename_prefix:'test'}}};
-  const workflow=await f.api(path+'/workflows/import',{name:'原图重绘',document});assert.equal(workflow.controls.reference.available,false);assert.equal(workflow.controls.reference.maxImages,0);
+  const workflow=await f.api(path+'/workflows/import',{name:'原图重绘',document});assert.equal(workflow.controls.reference.mode,'img2img');
   const upload=await f.api(path+'/uploads',{name:'photo.png',data:png.toString('base64')});assert.equal(upload.image,'uploaded.png');
   const request={requestId:randomUUID(),workflowId:workflow.id,adjustments:{images:[upload.image],imageDenoise:0.4,referenceSize:'workflow'},previewMethod:'none'};
   const job=await f.api(path+'/jobs',request);assert.equal(job.status,'queued');
@@ -312,8 +246,8 @@ test('旧服务没有按任务取消能力时明确报错并保留查询，不�
 });
 
 test('额外作品目录不可写时保留唯一私有结果，完成任务并提示导出，不反复生成孤儿文件',async t=>{
-  const f=await fixture(t);const w=await f.setup();const blocked=join(f.directory,'not-a-directory');
-  assert.equal((await f.api(path+'/preferences',{outputPath:blocked})).status,200);await writeFile(blocked,'保留此原件');const job=await f.api(path+'/jobs',{requestId:randomUUID(),workflowId:w.id,values:{}});
+  const f=await fixture(t);const w=await f.setup();const blocked=join(f.directory,'not-a-directory');await writeFile(blocked,'保留此原件');
+  await f.api(path+'/config',{values:{outputPath:blocked}},'PUT');const job=await f.api(path+'/jobs',{requestId:randomUUID(),workflowId:w.id,values:{}});
   f.histories[job.promptId]={status:{status_str:'success',completed:true},outputs:{'2':{images:[{filename:'result.png',type:'output'}]}}};
   const result=await f.api(path+`/jobs/${job.id}/refresh`,{});assert.equal(result.status,'completed');assert.equal(result.images.length,1);assert.match(result.warning,/作品目录/);
   assert.deepEqual(Buffer.from(await (await fetch(f.base()+result.images[0].url)).arrayBuffer()),png);

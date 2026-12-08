@@ -58,10 +58,6 @@ Windows 运行目录保留运行时提供的 LICENSE、LICENSES.chromium.html。
 
 ## 模型与素材
 
-虚拟陪伴内置的 DS 鲸鱼娘来自用户提供的 `DS鲸鱼娘.zip`，采用鼠控版。模型制作：B站 @氵六青（11272072）；形象版权所有：@上善无形、@ZipZipPin。原包标注 CC BY-NC-SA 4.0，并注明禁止出售。完整原始使用说明保留在 `resources/companion/ds-whale/使用须知.txt` 及模型 ZIP 内；源包、变体和适配包的哈希保存在同目录 `source-manifest.json`。适配仅登记已有表情与动作的文件引用，不改动模型本体、纹理和物理文件。VTube Studio 的原按键表不表示工作台实现了对应快捷键或面捕功能。
-
-应用图标由用户提供的 `小璃_快捷方式.ico` 导入，ICO 原字节保留于 `public-workbench/app.ico`，桌面运行端的 PNG 为同一图标的格式转换。该图标不会作为用户头像的默认值。
-
 MC 皮肤模块按念念的要求整合本机 `F:/codex/skills/minecraft-pixel-skin` 的 Skill、脚本与两种冻结眼型模板，副本及27文件来源哈希位于 `integrations/minecraft-pixel-skin`。预览采用 skinview3d 3.4.2（https://github.com/bs-community/skinview3d），MIT 许可原文保留在 `assets/vendor/skinview3d-LICENSE.txt`。原 Skill 和个人皮肤资料不被修改；Python / Pillow 运行环境由本机提供。
 
 绘图模块的独立 Python 工作流转换程序来自 Comfy-Org/comfy-cli 1.17.0 的 `workflow_to_api.py`，随附完整源码与 GPL-3.0 许可，位于 `integrations/comfy`。工作台通过标准输入输出调用此程序，复用已有 ComfyUI Python，不向原环境安装依赖。上游地址：https://github.com/Comfy-Org/comfy-cli 。

@@ -1,5 +1,4 @@
 import { personaDisplayName } from './personas.mjs';
-import { readModelResponse } from './model-response.mjs';
 
 export function buildBridgeMessages({ persona = '', personaName = '中性助手', personaId = 'neutral', context = '', history = [], maxMessages = 40, toolsEnabled = false } = {}) {
   const system = [
@@ -24,49 +23,31 @@ export function buildBridgeMessages({ persona = '', personaName = '中性助手'
   return [{ role: 'system', content: system }, ...chat];
 }
 
-export async function requestBridgeCompletion({ baseUrl = '', apiKey = '', model, messages, temperature, tools = [] }, { timeoutMs = 8 * 60 * 1000, idleTimeoutMs = 5 * 60 * 1000, signal: cancellationSignal, executeTool, maxToolRounds = 12, onProgress = () => {} } = {}) {
-  const base = String(baseUrl).replace(/\/+$/, '');
-  const address = new URL(base);
-  const internal = ['127.0.0.1', 'localhost', '[::1]'].includes(address.hostname) && address.pathname.endsWith('/internal/ai/v1');
-  const timeoutController = new AbortController();
-  let timer, activityRevision = 0;
-  const renew = () => { clearTimeout(timer); timer = setTimeout(() => timeoutController.abort(), internal ? idleTimeoutMs : timeoutMs); };
-  renew();
-  const signal = cancellationSignal ? AbortSignal.any([timeoutController.signal, cancellationSignal]) : timeoutController.signal;
+export async function requestBridgeCompletion({ baseUrl = '', apiKey = '', model, messages, temperature, tools = [] }, { timeoutMs = 8 * 60 * 1000, signal: cancellationSignal, executeTool, maxToolRounds = 12 } = {}) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = cancellationSignal ? AbortSignal.any([timeoutSignal, cancellationSignal]) : timeoutSignal;
   try {
+    const base = String(baseUrl).replace(/\/+$/, '');
     const history = [...messages];
     const allowed = new Set(tools.map(tool => tool.function?.name));
     for (let round = 0; round <= maxToolRounds; round++) {
     signal.throwIfAborted();
-    const progress = (phase, { active = false, partialText } = {}) => {
-      if (active) { activityRevision++; if (internal) renew(); }
-      try { Promise.resolve(onProgress({ phase, round: round + 1, activityRevision, ...(partialText !== undefined ? { partialText } : {}) })).catch(() => {}); } catch { /* 阶段显示不改变工具结果。 */ }
-    };
-    progress('waiting-model', { active: true, partialText: '' });
     const response = await fetch(base + '/chat/completions', {
       method: 'POST', signal,
       headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) },
       body: JSON.stringify({ model, messages: history, temperature: typeof temperature === 'number' ? temperature : 0.7,
-        ...(internal ? { stream: true, workbenchIdleTimeoutMs: idleTimeoutMs } : {}),
         ...(tools.length ? { tools, tool_choice: 'auto', parallel_tool_calls: false } : {}) }),
     });
     if (!response.ok) throw new Error('LLM ' + response.status + ' ' + (await response.text()).slice(0, 120));
-    let modelRevision = 0;
-    const result = await readModelResponse(response, { signal, onProgress: value => {
-      const active = Number.isSafeInteger(value.activityRevision) && value.activityRevision > modelRevision;
-      if (active) modelRevision = value.activityRevision;
-      progress(value.phase, { active, partialText: value.partialText });
-    } });
+    const result = await response.json();
     const message = result?.choices?.[0]?.message;
     const calls = message?.tool_calls;
     if (Array.isArray(calls) && calls.length) {
       if (round === maxToolRounds) throw new Error('工具调用达到本轮上限，请核对已保存内容后继续');
       if (calls.length > 8 || calls.some(call => !call?.id || call.type !== 'function' || typeof call.function?.name !== 'string')) throw new Error('模型工具调用格式无效');
       history.push({ role: 'assistant', content: message.content || null, tool_calls: calls });
-      const outcomes = [];
       for (const call of calls) {
         signal.throwIfAborted();
-        progress(call.function.name === 'read_card' ? 'reading' : 'running-tool', { active: true });
         let output;
         try {
           if (!allowed.has(call.function.name) || !executeTool) throw new Error('未声明的工具：' + call.function.name);
@@ -78,25 +59,16 @@ export async function requestBridgeCompletion({ baseUrl = '', apiKey = '', model
           output = { error: error.message || '工具执行失败' };
         }
         history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(output) });
-        outcomes.push({ name: call.function.name, output });
-        progress('running-tool', { active: true });
-      }
-      const last = outcomes.at(-1);
-      if (last?.name === 'prepare_card_changes' && last.output?.replyReady === 'proposal'
-        && typeof last.output.proposalId === 'string' && last.output.saved === false && outcomes.every(item => !item.output?.error)) {
-        signal.throwIfAborted(); progress('finalizing');
-        return '完整修改稿已准备好，请核对后确认是否写入。';
       }
       continue;
     }
     const text = message?.content;
     if (typeof text !== 'string' || !text.trim()) throw new Error('模型没有返回有效的文本答复');
-    progress('finalizing');
     return text;
     }
   } catch (error) {
     if (cancellationSignal?.aborted) throw new Error('本轮回复已停止');
-    if (timeoutController.signal.aborted) throw new Error(internal ? '连续 ' + Math.ceil(idleTimeoutMs / 1000) + ' 秒没有新进展，已停止本次回复' : '外部模型回复超时，请检查服务后重试');
+    if (timeoutSignal.aborted) throw new Error('外部模型回复超时，请检查服务后重试');
     throw error;
-  } finally { clearTimeout(timer); }
+  }
 }

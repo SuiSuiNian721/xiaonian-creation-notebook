@@ -34,7 +34,7 @@ async function contentRevision(sources, filter) {
 
 async function minecraftSources(root, nodePath) {
   const directory = resolve(root, 'integrations/airi-minecraft');
-  const names = ['worker.mjs', 'skin-application.mjs', 'package.json', 'package-lock.json', 'source-manifest.json', 'upstream', 'node_modules'];
+  const names = ['worker.mjs', 'package.json', 'package-lock.json', 'source-manifest.json', 'upstream', 'node_modules'];
   for (const name of await readdir(directory)) if (['adaptations.json', 'README.md'].includes(name) || /^LICENSE(?:\.|$)/.test(name)) names.push(name);
   return [...names.map(name => ({ from: resolve(directory, name), to: name })), { from: nodePath, to: 'runtime/node.exe' }];
 }

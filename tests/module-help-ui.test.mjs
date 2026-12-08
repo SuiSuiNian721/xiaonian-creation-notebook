@@ -9,7 +9,6 @@ import {createRequire} from 'node:module';
 import {spawn} from 'node:child_process';
 import {createWorkbench} from '../framework/server.mjs';
 import {characterPackageAdapter} from '../framework/character-packages.mjs';
-import {existingComponentCandidates} from '../framework/optional-components.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const electron=[process.env.AI_FUTURE_ELECTRON,join(root,'node_modules/electron/dist/electron.exe'),'F:\\小汐的研究日志\\node_modules\\electron\\dist\\electron.exe'].filter(Boolean).find(existsSync);
@@ -21,8 +20,7 @@ async function run(){
   app.setPath('userData',join(directory,'profile'));
   app.on('window-all-closed',()=>{});await app.whenReady();
   // 正常添加会自动准备规则；写入失败时仍需验证原有安装恢复页的引导。
-  // MC 安装页验收不能依赖开发机是否已经准备好运行组件；训练页仍使用现有内核。
-  const backend=await createWorkbench({dataDir:join(directory,'data'),componentOptions:{candidates:{...existingComponentCandidates(),'mc-play':[]}},installationAdapters:{'local-character-policy':{
+  const backend=await createWorkbench({dataDir:join(directory,'data'),installationAdapters:{'local-character-policy':{
     ...characterPackageAdapter,
     async install(context){if(context.resource.id==='companion-lite')throw new Error('验收：内置规则暂时不可写');await characterPackageAdapter.install(context);},
   }}});

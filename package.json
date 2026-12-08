@@ -1,11 +1,13 @@
 {
   "name": "ai-future-demo",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "小念的创作笔记",
+  "description": "AI-未来：基于 AIRI 舞台的本地角色工作台 Demo",
   "type": "module",
   "main": "desktop/main.cjs",
-  "engines": { "node": ">=24.13" },
+  "engines": {
+    "node": ">=24.13"
+  },
   "scripts": {
     "start": "node src/server.mjs",
     "desktop": "node tools/desktop.mjs",
@@ -18,7 +20,8 @@
     "workbench": "node tools/workbench.mjs",
     "workbench:server": "node framework/server.mjs",
     "qa:workbench": "node tools/workbench.mjs --qa",
-    "package:workbench": "node tools/package-workbench.mjs"
+    "package:workbench": "node tools/package-workbench.mjs",
+    "package:dsh-skin": "node tools/package-dsh-skin.mjs"
   },
   "dependencies": {
     "ejs": "7.0.2",
@@ -26,5 +29,9 @@
     "quickjs-emscripten": "0.32.0",
     "smol-toml": "1.9.1",
     "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.0"
   }
 }

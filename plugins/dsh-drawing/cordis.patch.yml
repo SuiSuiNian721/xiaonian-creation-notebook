@@ -1,0 +1,6 @@
+- insert:
+    - id: ai-future-drawing
+      name: '@ai-future/dsh-drawing'
+      config:
+        serviceUrl: http://127.0.0.1:8188
+        comfyPath: ''

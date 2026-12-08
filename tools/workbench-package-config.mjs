@@ -1,14 +1,14 @@
 import { lstat, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-export const WORKBENCH_VERSION = '1.0.0';
+export const WORKBENCH_VERSION = '0.11.0';
 export const BASE_PACKAGE_MAX_BYTES = 450 * 1024 ** 2;
 export const WORKBENCH_FILES = [
   'desktop/workbench.cjs', 'desktop/external-resources.cjs', 'desktop/path-picker.cjs', 'desktop/downloads.cjs',
   'desktop/workbench-preload.cjs', 'desktop/workbench-immersion.cjs',
   'desktop/companion-*.cjs', 'desktop/companion-*.mjs',
   'desktop/process-stdio.cjs', 'desktop/process-log-window.cjs',
-  'framework/**', 'resources/media/**', 'resources/voice/**', 'resources/companion/**', 'public-workbench/**',
+  'framework/**', 'resources/media/**', 'resources/voice/**', 'public-workbench/**',
   'integrations/xiaoxi/**', 'integrations/comfy/**', 'integrations/moss-voice/**',
   'integrations/qwen-voice/**', 'integrations/minecraft-pixel-skin/**', 'integrations/minecraft-skin/**',
   '!integrations/airi-minecraft/**', '!integrations/next-trainer/**',
@@ -18,22 +18,21 @@ export const WORKBENCH_FILES = [
   'tools/qa-drawing.mjs', 'tools/qa-drawing-manager.mjs', 'tools/qa-launcher-split.mjs',
   'tools/qa-process-log.mjs', 'tools/qa-mc-skin.mjs', 'tools/skin-qa-fixture.mjs',
   'package.json', 'WORKBENCH.md', 'docs/workbench-*.md', 'THIRD_PARTY_NOTICES.md',
-  'LICENSE', 'NOTICE', 'LICENSING.md',
 ];
 
 export function createWorkbenchBuildConfig({ root, output, electronDist, electronVersion, catalogPath }) {
   if (!catalogPath) throw new Error('基础包需要固定的组件发布目录。');
   return {
-    appId: 'ai.future.workbench', productName: '小念的创作笔记', electronDist, electronVersion,
+    appId: 'ai.future.workbench', productName: 'AI未来 工作台', electronDist, electronVersion,
     asar: false, npmRebuild: false, directories: { output },
     electronLanguages: ['zh-CN', 'en-US'],
-    extraMetadata: { main: 'desktop/workbench.cjs', version: WORKBENCH_VERSION, description: '小念的创作笔记' },
+    extraMetadata: { main: 'desktop/workbench.cjs', version: WORKBENCH_VERSION, description: 'AI-未来统一角色创作工作台' },
     files: [...WORKBENCH_FILES],
     extraResources: [
       { from: resolve(root, 'docs/character-life-sources.md'), to: 'character-life-sources.md' },
       { from: resolve(catalogPath), to: 'component-catalog.json' },
     ],
-    win: { target: 'dir', icon: resolve(root,'public-workbench/app.ico'), signAndEditExecutable: true },
+    win: { target: 'dir', signAndEditExecutable: false },
   };
 }
 
